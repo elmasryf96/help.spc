@@ -1235,10 +1235,24 @@ async def get_3cx_agent_status():
     return result
 
 
+# ⚡ (29 نوفمبر) agent_status_watcher بيجيب نفس البيانات دي من 3CX كل كام ثانية أصلاً -
+# فبدل ما كل متصفح مفتوح يخلي السيرفر يكلم 3CX من الأول (اتصال جديد + انتظار)، بنرد
+# من آخر نسخة جابها الـ watcher. لو النسخة دي قديمة (الـ watcher واقف لأي سبب) بنرجع
+# نسأل 3CX مباشرة زي الأول، فمفيش أي احتمال إن الشاشة تتجمد على بيانات قديمة.
+_agent_status_cache = {"data": None, "at": 0.0}
+AGENT_STATUS_CACHE_MAX_AGE_SECONDS = 6  # الـ watcher بيحدث كل ثانية، فأي حاجة أقدم من 6 ثواني يبقى فيه مشكلة
+
+
 @app.get("/api/agent-status", dependencies=USER_ONLY)
 async def agent_status():
+    cached = _agent_status_cache["data"]
+    if cached is not None and time.time() - _agent_status_cache["at"] <= AGENT_STATUS_CACHE_MAX_AGE_SECONDS:
+        # sessionStartedAt بيتحدث في الـ watcher بعد ما النسخة اتحفظت - ناخد آخر قيمة
+        return [dict(a, sessionStartedAt=_session_start.get(a["number"])) for a in cached]
     try:
-        return await get_3cx_agent_status()
+        agents = await get_3cx_agent_status()
+        _agent_status_cache.update(data=agents, at=time.time())
+        return agents
     except Exception as e:
         raise HTTPException(status_code=502, detail=f"3CX fetch failed: {e}")
 
@@ -1822,6 +1836,7 @@ async def agent_status_watcher():
         while True:
             try:
                 agents = await get_3cx_agent_status()
+                _agent_status_cache.update(data=agents, at=time.time())  # ⚡ عشان /api/agent-status يرد منها
                 for agent in agents:
                     key = agent["number"]
                     new_status = agent["status"]
