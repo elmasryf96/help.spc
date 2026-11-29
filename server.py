@@ -6,9 +6,12 @@ import calendar
 import subprocess
 import shutil
 import httpx
+import json
+import base64
+import time
 from typing import Optional
 from datetime import datetime, timedelta
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Depends, Request
 from fastapi.responses import FileResponse, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
@@ -27,7 +30,104 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+    max_age=7200,  # المتصفح يحفظ رد الـ preflight ساعتين بدل ما يسأل قبل كل طلب (توفير باندويث)
 )
+
+
+# ============================================================
+# 🔐 قفل السيرفر (29 نوفمبر): أي endpoint بيرجع داتا أو بيعمل حاجة لازم يكون معاه
+# نفس "التذكرة" (sessionToken) اللي الـ Apps Script بيديها للموظف وقت اللوجن.
+# المتصفح بيبعتها في Header اسمه X-Session-Token (js/core.js بيضيفه أوتوماتيك).
+# السيرفر مش بيعرف APP_SECRET، فبيسأل الـ Apps Script مرة واحدة (action=whoami)
+# "التذكرة دي سليمة؟" وبيحفظ الإجابة 30 دقيقة - يعني مفيش ضغط على الـ Apps Script.
+# الحاجات اللي السيرفر بيعملها لوحده في الخلفية (مراقبة 3CX...) مش بتعدي من هنا أصلاً.
+# ============================================================
+SESSION_REVERIFY_SECONDS = 30 * 60
+_session_cache: dict = {}      # token -> {"username", "role", "exp", "verified_at"}
+_session_inflight: dict = {}   # token -> asyncio.Task (عشان لو 10 طلبات وصلوا مع بعض نسأل الـ Apps Script مرة واحدة بس)
+
+
+def _decode_session_payload(token: str) -> dict:
+    payload_b64 = token.split(".", 1)[0]
+    padded = payload_b64 + "=" * (-len(payload_b64) % 4)
+    return json.loads(base64.urlsafe_b64decode(padded.encode()).decode("utf-8"))
+
+
+def _prune_session_cache():
+    now = time.time()
+    for t in [t for t, v in _session_cache.items() if v["exp"] < now]:
+        _session_cache.pop(t, None)
+    if len(_session_cache) > 500:  # حماية للذاكرة - أقدم حاجة تتمسح
+        for t, _ in sorted(_session_cache.items(), key=lambda kv: kv[1]["verified_at"])[: len(_session_cache) - 500]:
+            _session_cache.pop(t, None)
+
+
+async def _verify_with_apps_script(token: str) -> dict:
+    async with httpx.AsyncClient(timeout=20, follow_redirects=True) as client:
+        resp = await client.get(
+            os.environ["GOOGLE_SHEET_API_URL"],
+            params={"action": "whoami", "token": token},
+        )
+        return resp.json()
+
+
+async def require_session(request: Request) -> dict:
+    token = (request.headers.get("X-Session-Token") or "").strip()
+    if not token or "." not in token:
+        raise HTTPException(status_code=401, detail="Please log in again")
+    try:
+        exp = float(_decode_session_payload(token).get("exp", 0)) / 1000.0
+    except Exception:
+        raise HTTPException(status_code=401, detail="Invalid session - please log in again")
+
+    now = time.time()
+    if exp < now:
+        _session_cache.pop(token, None)
+        raise HTTPException(status_code=401, detail="Session expired - please log in again")
+
+    cached = _session_cache.get(token)
+    if cached and now - cached["verified_at"] < SESSION_REVERIFY_SECONDS:
+        return cached
+
+    task = _session_inflight.get(token)
+    if task is None:
+        task = asyncio.create_task(_verify_with_apps_script(token))
+        _session_inflight[token] = task
+    try:
+        data = await asyncio.shield(task)
+    except Exception as e:
+        if cached:  # الـ Apps Script هنج لحظة - نكمّل بآخر إجابة صح بدل ما نقفل على الموظف
+            return cached
+        print(f"⚠️ session verify failed: {e}")
+        raise HTTPException(status_code=503, detail="Could not verify session, please try again")
+    finally:
+        if _session_inflight.get(token) is task and task.done():
+            _session_inflight.pop(token, None)
+
+    if isinstance(data, dict) and data.get("status") == "success" and data.get("username"):
+        info = {"username": data["username"], "role": data.get("role") or "user", "exp": exp, "verified_at": time.time()}
+        _session_cache[token] = info
+        _prune_session_cache()
+        return info
+
+    _session_cache.pop(token, None)
+    raise HTTPException(status_code=401, detail="Invalid session - please log in again")
+
+
+async def require_admin(session: dict = Depends(require_session)) -> dict:
+    if session.get("role") != "admin":
+        raise HTTPException(status_code=403, detail="Admin access required")
+    return session
+
+
+USER_ONLY = [Depends(require_session)]
+ADMIN_ONLY = [Depends(require_admin)]
+
+
+@app.get("/health")
+async def health():
+    """مفتوح عمدًا - للـ UptimeRobot بس، مفيهوش أي داتا."""
+    return {"ok": True}
 
 class TenantNocRequest(BaseModel):
     tenant_name: str
@@ -172,7 +272,7 @@ async def convert_and_return_pdf(doc_template: str, context: dict, unit_no: str,
         headers={"Content-Disposition": f'attachment; filename="{prefix}_{clean_unit}.pdf"'},
     )
 
-@app.post("/generate-noc")
+@app.post("/generate-noc", dependencies=USER_ONLY)
 async def generate_noc(data: TenantNocRequest):
     try:
         formatted_date = data.noc_date
@@ -198,7 +298,7 @@ async def generate_noc(data: TenantNocRequest):
         print(f"❌ Error: {str(e)}")
         raise HTTPException(status_code=500, detail=str(e))
 
-@app.post("/generate-owner-noc")
+@app.post("/generate-owner-noc", dependencies=USER_ONLY)
 async def generate_owner_noc(data: OwnerNocRequest):
     try:
         formatted_date = data.noc_date
@@ -221,7 +321,7 @@ async def generate_owner_noc(data: OwnerNocRequest):
         print(f"❌ Error: {str(e)}")
         raise HTTPException(status_code=500, detail=str(e))
 
-@app.post("/generate-rent-noc")
+@app.post("/generate-rent-noc", dependencies=USER_ONLY)
 async def generate_rent_noc(data: RentNocRequest):
     try:
         formatted_date = data.noc_date
@@ -242,7 +342,7 @@ async def generate_rent_noc(data: RentNocRequest):
         print(f"❌ Error: {str(e)}")
         raise HTTPException(status_code=500, detail=str(e))
 
-@app.post("/generate-move-in-clearance")
+@app.post("/generate-move-in-clearance", dependencies=USER_ONLY)
 async def generate_move_in_clearance(data: MoveInClearanceRequest):
     try:
         formatted_date = data.noc_date
@@ -561,7 +661,7 @@ def parse_contracts_from_html(html: str) -> list:
     return contracts
 
 
-@app.get("/api/contracts")
+@app.get("/api/contracts", dependencies=USER_ONLY)
 async def api_contracts(tower: str):
     """
     بيرجع كل عقود التاور المطلوب (مستأجرين وملاك مع بعض في ليستة واحدة) -
@@ -603,7 +703,7 @@ async def _refresh_towers_cache_if_stale():
         _towers_cache["obtained_at"] = time.time()
 
 
-@app.get("/api/towers")
+@app.get("/api/towers", dependencies=USER_ONLY)
 async def api_towers():
     """
     بيرجع قايمة كل التاورات (Property) زي ما هي في بورتال الفوترة - كل تاور معاه
@@ -617,7 +717,7 @@ _towers_refresh_state = {"last": 0}
 TOWERS_REFRESH_COOLDOWN_SECONDS = 60  # حماية: مفيش ريفرش أكتر من مرة كل دقيقة
 
 
-@app.post("/api/towers/refresh")
+@app.post("/api/towers/refresh", dependencies=USER_ONLY)
 async def api_towers_refresh():
     """
     بيجدد قايمة الأبراج من البورتال (بيسجل دخول لو لزم) - الفرونت إند بيظهر الزرار
@@ -659,7 +759,7 @@ async def _start_background_tasks():
         # asyncio.create_task(_warm_all_towers_loop())  # اتوقف: بحث الفورم أسرع ومش محتاج تحميل مسبق
 
 
-@app.get("/api/contract-numbers")
+@app.get("/api/contract-numbers", dependencies=USER_ONLY)
 async def api_contract_numbers(property_id: str):
     """بيرجع كل أرقام العقود (من غير حد أقصى) لتاور معين، عشان قايمة البحث القابلة للكتابة فيها."""
     contracts = await fetch_contract_numbers(property_id)
@@ -876,7 +976,7 @@ async def _rebuild_tower_cache(slug: str):
 _warm_status = {"running": False, "done": 0, "total": 0, "current": "", "failed": [], "cycles_completed": 0, "last_finished": None}
 
 
-@app.get("/api/warm-status")
+@app.get("/api/warm-status", dependencies=USER_ONLY)
 async def api_warm_status():
     """تقدم تحميل بيانات كل الأبراج في الخلفية (للمتابعة فقط)."""
     return dict(_warm_status, cached_towers=len(_tower_contracts_cache),
@@ -921,7 +1021,7 @@ def _prewarm_tower_in_background(property_id: str):
         asyncio.create_task(_prewarm_tower(slug))
 
 
-@app.get("/api/contract-detail")
+@app.get("/api/contract-detail", dependencies=USER_ONLY)
 async def api_contract_detail(tower: str, contract: str):
     """بيرجع تفاصيل عقد واحد بس (اسم العميل، الوحدة، الإيميل...) - بيتستخدم بعد اختيار العقد من القايمة."""
     slug = _tower_slug(tower)
@@ -1134,7 +1234,7 @@ async def get_3cx_agent_status():
     return result
 
 
-@app.get("/api/agent-status")
+@app.get("/api/agent-status", dependencies=USER_ONLY)
 async def agent_status():
     try:
         return await get_3cx_agent_status()
@@ -1380,7 +1480,7 @@ async def _start_panel_scraper():
     asyncio.create_task(panel_scraper_watcher())
 
 
-@app.get("/api/debug/panel-status")
+@app.get("/api/debug/panel-status", dependencies=ADMIN_ONLY)
 async def api_debug_panel_status():
     """افتحيها في المتصفح عادي عشان تشوفي حالة المتصفح الشبح والنص اللي قراه من صفحة Panel."""
     return {
@@ -1392,7 +1492,7 @@ async def api_debug_panel_status():
     }
 
 
-@app.get("/api/debug/panel-screenshot")
+@app.get("/api/debug/panel-screenshot", dependencies=ADMIN_ONLY)
 async def api_debug_panel_screenshot():
     """افتحيها في المتصفح عادي عشان تشوفي صورة فعلية للي المتصفح الشبح شايفه دلوقتي."""
     if _panel_state["page"] is None:
@@ -1417,7 +1517,7 @@ DEBUG_3CX_CALL_PATHS = [
 
 @app.get("/debug/3cx-calls")
 async def debug_3cx_calls(secret: str = ""):
-    if secret != os.environ.get("SYNC_SECRET", ""):
+    if not os.environ.get("SYNC_SECRET") or secret != os.environ.get("SYNC_SECRET"):
         return {"status": "error", "message": "Unauthorized"}
 
     results = {}
@@ -1449,7 +1549,7 @@ async def debug_3cx_calls(secret: str = ""):
 
 @app.get("/debug/3cx-call-log")
 async def debug_3cx_call_log(secret: str = "", days: int = 7, mode: str = "missed"):
-    if secret != os.environ.get("SYNC_SECRET", ""):
+    if not os.environ.get("SYNC_SECRET") or secret != os.environ.get("SYNC_SECRET"):
         return {"status": "error", "message": "Unauthorized"}
 
     period_to = datetime.utcnow()
@@ -1553,7 +1653,7 @@ def parse_iso_duration_seconds(duration: str) -> float:
 
 @app.get("/debug/3cx-agent-calls")
 async def debug_3cx_agent_calls(secret: str = "", days: int = 1):
-    if secret != os.environ.get("SYNC_SECRET", ""):
+    if not os.environ.get("SYNC_SECRET") or secret != os.environ.get("SYNC_SECRET"):
         return {"status": "error", "message": "Unauthorized"}
 
     period_to = datetime.utcnow()
@@ -2317,7 +2417,7 @@ class BreakSetCapModel(BaseModel):
     revert_at_uae_time: Optional[str] = None  # "HH:MM" 24-hour, UAE local time - None = no auto-revert
 
 
-@app.get("/api/break/status")
+@app.get("/api/break/status", dependencies=USER_ONLY)
 async def api_break_status(agent: str):
     _promote_break_queue()
 
@@ -2345,11 +2445,13 @@ async def api_break_status(agent: str):
     }
 
 
-@app.post("/api/break/request")
+@app.post("/api/break/request", dependencies=USER_ONLY)
 async def api_break_request(data: BreakRequestModel):
     agent = (data.agent or "").strip()
     if not agent:
         raise HTTPException(status_code=400, detail="agent مطلوب")
+    if len(agent) > 60 or any(ch in agent for ch in "<>\"'`&"):
+        raise HTTPException(status_code=400, detail="اسم الإيجنت فيه رموز مش مسموحة")
     if data.requested_seconds <= 0:
         raise HTTPException(status_code=400, detail="لازم تحدد مدة أكبر من صفر")
 
@@ -2379,7 +2481,7 @@ async def api_break_request(data: BreakRequestModel):
     return {"ok": True, "record": _serialize_break_record(record)}
 
 
-@app.post("/api/break/cancel")
+@app.post("/api/break/cancel", dependencies=USER_ONLY)
 async def api_break_cancel(data: BreakActionModel):
     record = next((r for r in _break_records if r["id"] == data.id and r["agent"] == data.agent), None)
     if not record:
@@ -2392,7 +2494,7 @@ async def api_break_cancel(data: BreakActionModel):
     return {"ok": True}
 
 
-@app.post("/api/break/admin/set-cap")
+@app.post("/api/break/admin/set-cap", dependencies=ADMIN_ONLY)
 async def api_break_set_cap(data: BreakSetCapModel):
     if data.cap < 1:
         raise HTTPException(status_code=400, detail="السقف لازم يكون 1 على الأقل")

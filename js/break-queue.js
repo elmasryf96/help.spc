@@ -17,6 +17,13 @@ let _breakNearEndAlerted = false;
 let _breakEndAlerted = false;
 const BREAK_NEAR_END_WARNING_SECONDS = 15;
 
+// 🛡️ (29 نوفمبر) أي اسم جاي من السيرفر بيتعرض كنص عادي، مش HTML - عشان محدش يقدر يحط كود مكان الاسم
+function breakEscapeHtml(value) {
+  return String(value == null ? "" : value)
+    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+}
+
 function getMyAgentName() {
   return localStorage.getItem("userFullName") || localStorage.getItem("loggedInUser") || "";
 }
@@ -219,21 +226,21 @@ function renderBreakLiveOverview(data) {
 
   onBreakList.forEach(r => {
     html += `<div class="break-overview-row" style="display:flex; justify-content:space-between; padding:8px 10px; background:#f0fdf4; border-radius:8px; margin-bottom:6px;">
-      <span><i class="fa-solid fa-mug-hot" style="color:#16a34a;"></i> <strong>${r.agent}</strong></span>
+      <span><i class="fa-solid fa-mug-hot" style="color:#16a34a;"></i> <strong>${breakEscapeHtml(r.agent)}</strong></span>
       <span style="color:#16a34a; font-weight:800;">On Break</span>
     </div>`;
   });
 
   readyList.forEach(r => {
     html += `<div class="break-overview-row" style="display:flex; justify-content:space-between; padding:8px 10px; background:#fffbeb; border-radius:8px; margin-bottom:6px;">
-      <span><i class="fa-solid fa-bell" style="color:#d97706;"></i> <strong>${r.agent}</strong></span>
+      <span><i class="fa-solid fa-bell" style="color:#d97706;"></i> <strong>${breakEscapeHtml(r.agent)}</strong></span>
       <span style="color:#d97706; font-weight:800;">Ready to Start</span>
     </div>`;
   });
 
   queueList.forEach((r, idx) => {
     html += `<div class="break-overview-row" style="display:flex; justify-content:space-between; padding:8px 10px; background:#f8fafc; border-radius:8px; margin-bottom:6px;">
-      <span>#${idx + 1} <strong>${r.agent}</strong></span>
+      <span>#${idx + 1} <strong>${breakEscapeHtml(r.agent)}</strong></span>
       <span style="color:#64748b;">Waiting (${formatBreakMMSS(r.requested_seconds)})</span>
     </div>`;
   });

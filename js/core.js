@@ -7,6 +7,32 @@
 // 🌐 GOOGLE SHEETS INTEGRATION URL & BACKEND API URL
 // ============================================================
 const GOOGLE_SHEET_API_URL = "https://script.google.com/macros/s/AKfycbzhjZ7HOUzKzcmCMrzsIUQMnX9dsbS3_qrEM0-v696OjjlMX3A5wSJUkbs5BDEH7UyM/exec";
+// 🔐 (29 نوفمبر) أي طلب رايح لسيرفر Render بياخد معاه تذكرة الموظف (sessionToken)
+// في Header اسمه X-Session-Token - السيرفر بقى بيرفض أي طلب من غيرها.
+// متعمل هنا مرة واحدة بدل ما نعدّل كل fetch في كل ملف.
+const PYTHON_BACKEND_ORIGIN = "https://help-spc-backup.onrender.com";
+(function attachSessionTokenToBackendCalls() {
+  if (typeof window === "undefined" || !window.fetch || window.__spcFetchPatched) return;
+  window.__spcFetchPatched = true;
+  const originalFetch = window.fetch.bind(window);
+  window.fetch = function (input, init) {
+    try {
+      const url = typeof input === "string" ? input : (input && input.url) || "";
+      if (url.indexOf(PYTHON_BACKEND_ORIGIN) === 0) {
+        const token = localStorage.getItem("sessionToken") || "";
+        const opts = Object.assign({}, init || {});
+        const headers = new Headers(opts.headers || (typeof input !== "string" && input.headers) || {});
+        if (token) headers.set("X-Session-Token", token);
+        opts.headers = headers;
+        return originalFetch(input, opts);
+      }
+    } catch (e) {
+      console.warn("session header attach failed:", e);
+    }
+    return originalFetch(input, init);
+  };
+})();
+
 const PYTHON_BACKEND_NOC_URL = "https://help-spc-backup.onrender.com/generate-noc";
 const PYTHON_BACKEND_OWNER_NOC_URL = "https://help-spc-backup.onrender.com/generate-owner-noc";
 const PYTHON_BACKEND_RENT_NOC_URL = "https://help-spc-backup.onrender.com/generate-rent-noc";
