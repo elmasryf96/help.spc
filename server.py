@@ -2316,6 +2316,8 @@ BREAK_STATUS_NAME = "Break"  # اسم البروفايل على 3CX اللي ب�
 
 _break_cap_state = {"cap": BREAK_DEFAULT_CAP, "expires_at": None}
 _break_records = []  # [{id, agent, requested_seconds, status, queued_at, ready_at, started_at}]
+BREAK_READY_TIMEOUT_SECONDS = 5 * 60  # المهلة اللي الدور بيفضل محجوز فيها بعد "دورك"
+_break_expired_notices = {}  # agent -> وقت ما دوره راح (عشان نبلغه مرة في الشاشة)
 
 
 def _uae_today_str() -> str:
@@ -2373,10 +2375,23 @@ def _sync_break_records_with_real_status():
     - 'active' وحالته الحقيقية مبقتش Break -> خلص بريكه فعليًا، بيتشال
       خالص من الطابور (وقته الحقيقي اتسجل خلاص في شيت AgentStatusLog)"""
     real_names = _agents_on_break_now()
+    now = time.time()
     for r in _break_records:
         if r["status"] == "ready" and r["agent"] in real_names:
             r["status"] = "active"
-            r["started_at"] = time.time()
+            r["started_at"] = now
+
+    # ⏳ (29 نوفمبر) لو جاله "دورك" ومحوّلش لـ Break على 3CX خلال 5 دقايق، الدور بيروح
+    # للي بعده - قبل كده الطابور كله كان بيفضل واقف وراه للأبد (حتى لو روّح)
+    for r in _break_records:
+        if r["status"] == "ready" and r.get("ready_at") and now - r["ready_at"] > BREAK_READY_TIMEOUT_SECONDS:
+            r["status"] = "expired"
+            _break_expired_notices[r["agent"]] = now
+    # وأي طلب لسه مستني من أكتر من 12 ساعة (من يوم قبله مثلاً) بيتشال
+    _break_records[:] = [
+        r for r in _break_records
+        if r["status"] != "expired" and not (r["status"] == "queued" and now - r["queued_at"] > 12 * 3600)
+    ]
 
     _break_records[:] = [
         r for r in _break_records
@@ -2457,6 +2472,8 @@ async def api_break_status(agent: str):
         "my_record": _serialize_break_record(my_record) if my_record else None,
         "budget_remaining_seconds": _get_break_remaining_seconds(agent),
         "budget_total_seconds": BREAK_DAILY_BUDGET_SECONDS,
+        "ready_timeout_seconds": BREAK_READY_TIMEOUT_SECONDS,
+        "expired_at": _break_expired_notices.get(agent),
         "server_time": time.time(),
     }
 

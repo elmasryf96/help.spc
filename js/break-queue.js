@@ -309,8 +309,13 @@ function renderMyBreakState(data) {
 
   // 🔔 اكتشاف التحول لحالة "ready" (جاله دوره) - نطلع تنبيه مرة واحدة بس -
   // ده بيشتغل حتى لو البوب أب مقفول لأن الـ poll شغال دايمًا في الخلفية
+  const holdMin = Math.round((data.ready_timeout_seconds || 300) / 60);
   if (newStatus === "ready" && _breakLastKnownStatus !== "ready") {
-    showBreakNotification("☕ It's your turn!", "Switch your 3CX status to Break now to start.");
+    showBreakNotification("☕ It's your turn!", `Switch your 3CX status to Break within ${holdMin} minutes, or your turn passes to the next agent.`);
+  }
+  // ⏳ (29 نوفمبر) كان دوره ومحوّلش لـ Break في المهلة -> الدور راح للي بعده
+  if (_breakLastKnownStatus === "ready" && !newStatus && data.expired_at) {
+    showBreakNotification("⌛ Your break turn expired", "You didn't switch to Break in time, so the next agent got the slot. You can request again.");
   }
   _breakLastKnownStatus = newStatus;
 
@@ -334,6 +339,19 @@ function renderMyBreakState(data) {
     if (readyDiv) readyDiv.classList.remove("hidden-page");
     const durEl = document.getElementById("myReadyDuration");
     if (durEl) durEl.textContent = formatBreakMMSS(record.requested_seconds);
+    // كام فاضل على ما الدور يروح للي بعده
+    let holdEl = document.getElementById("myReadyHoldLeft");
+    if (!holdEl && readyDiv) {
+      holdEl = document.createElement("div");
+      holdEl.id = "myReadyHoldLeft";
+      holdEl.style.cssText = "margin-top:6px; font-size:0.85em; color:#b45309; font-weight:700;";
+      readyDiv.appendChild(holdEl);
+    }
+    if (holdEl && record.ready_at) {
+      const nowServer = (Date.now() + _breakServerTimeOffsetMs) / 1000;
+      const left = Math.max(0, (data.ready_timeout_seconds || 300) - (nowServer - record.ready_at));
+      holdEl.textContent = `Your slot is held for ${formatBreakMMSS(left)}`;
+    }
     stopBreakLocalTick();
   } else if (record.status === "active") {
     if (activeDiv) activeDiv.classList.remove("hidden-page");
