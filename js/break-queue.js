@@ -112,17 +112,47 @@ function showBreakNotification(title, body) {
 // فاتح أنهي صفحة أو حتى لو البوب أب نفسه مقفول - عشان التنبيهات والعداد
 // يفضلوا شغالين في الخلفية زي ما فارس طلب بالظبط
 // ============================================================
+// 📉 (29 نوفمبر) كان بيسأل السيرفر كل ثانية عند كل موظف (~86 ألف طلب في اليوم لكل تاب) -
+// ودا كان أكبر سبب لاستهلاك باندويث Render. دلوقتي كل 5 ثواني والتاب قدام الموظف،
+// وكل 15 ثانية لو التاب في الخلفية (عشان تنبيه "دورك" يفضل يوصل). العداد نفسه
+// بيعدّ ثانية بثانية زي ما هو لأنه بيتحسب على الجهاز (tickMyBreakTimer).
+const BREAK_POLL_VISIBLE_MS = 5000;
+const BREAK_POLL_HIDDEN_MS = 15000;
+let _breakPollActive = false;
+let _breakVisibilityHooked = false;
+
+function scheduleNextBreakPoll() {
+  if (!_breakPollActive) return;
+  if (_breakPollInterval) clearTimeout(_breakPollInterval);
+  const delay = document.hidden ? BREAK_POLL_HIDDEN_MS : BREAK_POLL_VISIBLE_MS;
+  _breakPollInterval = setTimeout(() => {
+    refreshBreakStatus();
+    scheduleNextBreakPoll();
+  }, delay);
+}
+
 function initBreakQueueGlobal() {
   requestBreakNotificationPermission();
   refreshBreakStatus();
-  if (!_breakPollInterval) {
-    _breakPollInterval = setInterval(refreshBreakStatus, 1000);
+  if (!_breakPollActive) {
+    _breakPollActive = true;
+    scheduleNextBreakPoll();
+  }
+  if (!_breakVisibilityHooked) {
+    _breakVisibilityHooked = true;
+    // أول ما الموظف يرجع للتاب: نحدّث فورًا بدل ما يستنى الدورة الجاية
+    document.addEventListener("visibilitychange", () => {
+      if (!_breakPollActive) return;
+      if (!document.hidden) refreshBreakStatus();
+      scheduleNextBreakPoll();
+    });
   }
 }
 
 function stopBreakQueuePolling() {
+  _breakPollActive = false;
   if (_breakPollInterval) {
-    clearInterval(_breakPollInterval);
+    clearTimeout(_breakPollInterval);
     _breakPollInterval = null;
   }
   stopBreakLocalTick();
