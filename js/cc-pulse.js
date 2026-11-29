@@ -221,15 +221,15 @@ function ccPulseBuildAgentCardHtml(a, nowSec) {
     const callElapsed = nowSec - a.currentCall.startedAt;
     callHtml = `
       <div class="ccp-call-badge" data-call-start="${a.currentCall.startedAt}">
-        <i class="fa-solid fa-phone-volume"></i> ${a.currentCall.with}
+        <i class="fa-solid fa-phone-volume"></i> ${ccpEscapeHtml_(a.currentCall.with)}
         <span class="ccp-call-duration">${formatCcPulseElapsed(callElapsed)}</span>
       </div>`;
   }
 
   return `
     <div class="ccp-agent-card">
-      <div class="ccp-agent-name">${a.name}</div>
-      <div class="ccp-status-badge ${statusClass}">${ccpDisplayStatusName(a.status)}</div>
+      <div class="ccp-agent-name">${ccpEscapeHtml_(a.name)}</div>
+      <div class="ccp-status-badge ${statusClass}">${ccpEscapeHtml_(ccpDisplayStatusName(a.status))}</div>
       ${shiftHtml}
       ${todayHtml}
       ${breakHtml}
@@ -1957,6 +1957,14 @@ function ccpMinutesToHHMM_(totalMinutes) {
   return `${String(hour24).padStart(2, "0")}:${String(minute).padStart(2, "0")}`;
 }
 
+// 🛡️ (29 نوفمبر) أي نص جاي من 3CX (اسم المتصل، الحالة اللي الإيجنت كاتبها، رقم العميل)
+// بيتعرض كنص عادي مش HTML - عشان محدش يقدر يحط كود في اسم المتصل ويشغّله عند الأدمن
+function ccpEscapeHtml_(str) {
+  return String(str == null ? "" : str)
+    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+}
+
 // تهريب بسيط لأي قيمة بتتحط جوه data-attribute في الـ HTML (زي اسم الإيجنت)
 function ccpEscapeAttr_(str) {
   return String(str == null ? "" : str).replace(/&/g, "&amp;").replace(/"/g, "&quot;");
@@ -2906,7 +2914,7 @@ async function ccpShowOutboundUnansweredModal(agentName, mode, dateOrStart, endD
       <tr>
         <td>${c.date}</td>
         <td>${c.time ? c.time.slice(0, 8) : "--"}</td>
-        <td>${c.customerNumber || "-"}</td>
+        <td>${ccpEscapeHtml_(c.customerNumber || "-")}</td>
         <td>${formatCcPulseDuration(c.waitSeconds)}</td>
         <td>${isNoRoute ? '<span style="color:#dc2626; font-weight:700;">No route to destination</span>' : "-"}</td>
       </tr>`;
@@ -3019,7 +3027,7 @@ function ccpRenderAbandonedModalBody_(filterKey) {
       <tr>
         <td>${c.date}</td>
         <td>${c.time ? c.time.slice(0, 8) : "--"}</td>
-        <td>${c.customerNumber || "-"}</td>
+        <td>${ccpEscapeHtml_(c.customerNumber || "-")}</td>
         <td>${c.queue || "-"}</td>
         <td>${formatCcPulseDuration(c.waitSeconds)}</td>
         <td style="text-align:left; white-space:normal;">${ccpAbandonFollowUpHtml_(c.followUp)}</td>
