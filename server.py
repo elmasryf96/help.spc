@@ -172,6 +172,19 @@ _pdf_lock = asyncio.Lock()  # تحويل واحد بس في نفس الوقت - 
 LO_PROFILE_DIR = "/tmp/lo_profile_shared"
 
 
+def _kill_process_tree(proc):
+    """(29 نوفمبر) proc.kill() لوحده كان بيقتل سكريبت libreoffice بس ويسيب soffice.bin شغال ماسك رامات
+    والبروفايل المشترك - فأي تحويل بعده كان ممكن يعلّق هو كمان. دلوقتي بنقتل الجروب كله."""
+    import signal
+    try:
+        os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+    except Exception:
+        try:
+            proc.kill()
+        except Exception:
+            pass
+
+
 async def _warm_libreoffice():
     """تحويل ملف صغير مرة واحدة بعد التشغيل عشان بروفايل LibreOffice يتبني قبل أول طلب فعلي."""
     try:
@@ -190,8 +203,14 @@ async def _warm_libreoffice():
                     "libreoffice", f"-env:UserInstallation=file://{LO_PROFILE_DIR}",
                     "--headless", "--convert-to", "pdf", warm_docx, "--outdir", ".",
                     stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL,
+                    start_new_session=True,
                 )
-                await asyncio.wait_for(proc.wait(), timeout=120)
+                try:
+                    await asyncio.wait_for(proc.wait(), timeout=120)
+                except asyncio.TimeoutError:
+                    _kill_process_tree(proc)
+                    await proc.wait()
+                    raise
                 print("🔥 LibreOffice warm-up خلص")
             finally:
                 for p in (warm_docx, warm_pdf):
@@ -247,11 +266,13 @@ async def convert_and_return_pdf(doc_template: str, context: dict, unit_no: str,
                 "--outdir", ".",
                 stdout=asyncio.subprocess.DEVNULL,
                 stderr=asyncio.subprocess.DEVNULL,
+                start_new_session=True,
             )
             try:
                 await asyncio.wait_for(proc.wait(), timeout=90)
             except asyncio.TimeoutError:
-                proc.kill()
+                _kill_process_tree(proc)
+                await proc.wait()
                 raise HTTPException(status_code=504, detail="تحويل الـ PDF أخد وقت أكتر من اللازم")
 
             if proc.returncode != 0 or not os.path.exists(temp_pdf):
@@ -414,6 +435,17 @@ async def _get_shared_browser():
     """بيرجع نسخة المتصفح المشتركة، وبيفتح واحدة جديدة لو مفيش، أو لو قديمة، أو لو اتقفلت/كراشت."""
     from playwright.async_api import async_playwright
 
+    # (29 نوفمبر) لو مفيش متصفح شغال وفيه PDF بيتحول دلوقتي، نستنى التحويل يخلص الأول -
+    # Chromium + LibreOffice مع بعض بيعدّوا 512MB وRender بيعمل Restart. البحث العادي عن
+    # العقود (httpx بالكوكيز) مش بيعدي من هنا، فده بيأثر بس على الحالات النادرة اللي محتاجة متصفح.
+    waited = 0.0
+    while _pdf_lock.locked() and waited < 120:
+        current = _shared_browser_state["browser"]
+        if current is not None and current.is_connected():
+            break
+        await asyncio.sleep(0.5)
+        waited += 0.5
+
     async with _shared_browser_lock:
         if _shared_browser_state["playwright"] is None:
             _shared_browser_state["playwright"] = await async_playwright().start()
@@ -451,14 +483,26 @@ _portal_session_cache = {"cookie": None, "obtained_at": 0}
 PORTAL_SESSION_MAX_AGE_SECONDS = 15 * 60  # نجدد الجلسة تلقائي كل 15 دقيقة كحد أقصى
 
 
+_portal_login_lock = asyncio.Lock()
+
+
 async def get_portal_session_cookie(force_refresh: bool = False) -> str:
-    now = time.time()
-    if (
-        not force_refresh
-        and _portal_session_cache["cookie"]
-        and now - _portal_session_cache["obtained_at"] < PORTAL_SESSION_MAX_AGE_SECONDS
-    ):
-        return _portal_session_cache["cookie"]
+    """(29 نوفمبر) لو كذا طلب وصلوا مع بعض والجلسة منتهية، واحد بس بيعمل لوجين والباقي
+    بياخدوا نفس الجلسة - قبل كده كل طلب كان بيفتح صفحة لوجين لوحده (رامات على الفاضي)."""
+    requested_at = time.time()
+    async with _portal_login_lock:
+        now = time.time()
+        fresh = (
+            _portal_session_cache["cookie"]
+            and now - _portal_session_cache["obtained_at"] < PORTAL_SESSION_MAX_AGE_SECONDS
+        )
+        # force_refresh: لو حد تاني جدد الجلسة بعد ما الطلب ده وصل، نستخدمها بدل لوجين تاني
+        if fresh and (not force_refresh or _portal_session_cache["obtained_at"] >= requested_at):
+            return _portal_session_cache["cookie"]
+        return await _portal_login_now()
+
+
+async def _portal_login_now() -> str:
 
     if not SC_USERNAME or not SC_PASSWORD:
         raise HTTPException(
