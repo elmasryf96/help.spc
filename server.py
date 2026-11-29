@@ -234,7 +234,8 @@ async def convert_and_return_pdf(doc_template: str, context: dict, unit_no: str,
 
         try:
             doc = DocxTemplate(doc_template)
-            doc.render(context)
+            # ✅ (29 نوفمبر) autoescape: من غيرها أي "&" في اسم (زي AL FUTTAIM & SONS) كانت بتختفي من الـ PDF و"<" كانت بتبوّظ الملف
+            doc.render(context, autoescape=True)
             doc.save(temp_docx)
 
             proc = await asyncio.create_subprocess_exec(
