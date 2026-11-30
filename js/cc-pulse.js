@@ -412,7 +412,7 @@ async function loadCcPulseReport(isAutoRefresh = false) {
 
   // في التحديث التلقائي منعرضش "Loading..." تاني عشان الشاشة متريقش/تقفز، بس أول مرة بس
   if (!isAutoRefresh) {
-    resultBox.innerHTML = `<div class="ccp-loading">Loading report...</div>`;
+    resultBox.innerHTML = spcSkeleton(0, { cards: 8, label: "Loading report..." });
   }
 
   try {
@@ -2873,7 +2873,7 @@ async function ccpShowOutboundUnansweredModal(agentName, mode, dateOrStart, endD
   const body = document.getElementById("ccpCallDetailBody");
   document.getElementById("ccpCallDetailTitle").innerHTML =
     `<i class="fa-solid fa-phone-slash"></i> Outbound Unanswered — ${agentName}`;
-  body.innerHTML = `<div class="ccp-loading">Loading...</div>`;
+  body.innerHTML = spcSkeleton(6);
   modal.style.display = "flex";
 
   const params = new URLSearchParams({
@@ -2967,7 +2967,7 @@ async function ccpShowQueueCallDetailModal() {
   const body = document.getElementById("ccpCallDetailBody");
   document.getElementById("ccpCallDetailTitle").innerHTML =
     `<i class="fa-solid fa-phone-slash"></i> Abandoned Calls`;
-  body.innerHTML = `<div class="ccp-loading">Loading...</div>`;
+  body.innerHTML = spcSkeleton(6);
   modal.style.display = "flex";
 
   try {

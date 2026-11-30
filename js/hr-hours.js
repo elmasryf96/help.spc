@@ -286,7 +286,7 @@ async function hrLoadHours(force) {
 
   if (!force && hrHoursState.data && hrHoursState.month === month && hrHoursState.agent === agent) { hrRenderHours(); return; }
   hrHoursState = { month, agent, data: null, loading: true, error: "", detailAgent: "" };
-  box.innerHTML = `<div class="swap-empty"><i class="fa-solid fa-spinner fa-spin"></i> Loading ${agent ? leaveEsc(agent) + "'s" : "all agents'"} hours for ${leaveEsc(month)}...</div>`;
+  box.innerHTML = spcSkeleton(7, { label: `Loading ${agent ? agent + "'s" : "all agents'"} hours for ${month}...` });
   try {
     const res = await hrFetchMonth(month, agent);
     if (hrHoursState.month !== month || hrHoursState.agent !== agent) return; // اليوزر غيّر الاختيار في النص

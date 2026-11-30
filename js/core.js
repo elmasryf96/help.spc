@@ -482,3 +482,15 @@ if (typeof window !== "undefined") {
   // أي alert() قديمة في الكود بقت رسالة بشكل البورتال
   window.alert = function (message) { window.spcToast(message); };
 })();
+
+// ✨ (30 نوفمبر) Skeleton loading: spcSkeleton(rows, {cards, label}) بيرجع HTML لأماكن بتلمع لحد ما البيانات توصل
+function spcSkeleton(rows, opts) {
+  opts = opts || {};
+  const label = opts.label ? `<div class="spc-skel-label">${String(opts.label).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]))}</div>` : "";
+  if (opts.cards) {
+    return `<div class="spc-skel-cards" aria-busy="true">${Array.from({ length: opts.cards }, () => '<div class="spc-skel-card"></div>').join("")}</div>${label}`;
+  }
+  const widths = [92, 78, 85, 64, 88, 72, 80, 60];
+  const n = rows || 5;
+  return `<div class="spc-skel" aria-busy="true">${Array.from({ length: n }, (_, i) => `<div class="spc-skel-row${i === 0 ? " tall" : ""}" style="width:${i === 0 ? 100 : widths[i % widths.length]}%"></div>`).join("")}${label}</div>`;
+}

@@ -697,7 +697,7 @@ function notesRenderList() {
   setCount("notesCountAssigned", assigned.filter(n => n.status === "Open").length);
   setCount("notesCountDone", done.length);
 
-  if (!notesState.loaded) { box.innerHTML = `<div class="notes-empty">Loading...</div>`; return; }
+  if (!notesState.loaded) { box.innerHTML = spcSkeleton(5); return; }
 
   const seen = notesLoad("seen");
   const section = (title, icon, items, emptyText) =>
@@ -1018,7 +1018,7 @@ function notesRenderPinnedDrawer() {
   const list = document.getElementById("notesPinnedList");
   if (!list || !notesPinnedDrawerIsOpen()) return;
   if (!notesLoggedInUser()) { notesClosePinnedDrawer(); return; }
-  if (!notesState.loaded) { list.innerHTML = `<div class="notes-empty">Loading...</div>`; return; }
+  if (!notesState.loaded) { list.innerHTML = spcSkeleton(5); return; }
 
   const pinned = notesMyPinned();
   list.innerHTML = pinned.length

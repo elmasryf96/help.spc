@@ -2429,3 +2429,21 @@ input:checked + .slider:before { transform: translateX(20px); }
 .who-spoke-good { background: rgba(220, 252, 231, 0.9); }
 .who-spoke-bad { background: rgba(254, 226, 226, 0.85); }
 .who-spoke-when { font-weight: 800; font-size: 12px; opacity: 0.75; margin-bottom: 2px; }
+
+/* ============================================================
+   ✨ (30 نوفمبر) Skeleton loading - أماكن رمادية بتلمع بدل كلمة Loading...
+   ============================================================ */
+.spc-skel { padding: 6px 2px; }
+.spc-skel-row, .spc-skel-card {
+    border-radius: 10px;
+    background: linear-gradient(90deg, rgba(148,163,184,.18) 25%, rgba(148,163,184,.32) 37%, rgba(148,163,184,.18) 63%);
+    background-size: 400% 100%;
+    animation: spcSkelShimmer 1.3s ease infinite;
+}
+.spc-skel-row { height: 14px; margin: 10px 0; }
+.spc-skel-row.tall { height: 38px; }
+.spc-skel-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 12px; padding: 6px 2px; }
+.spc-skel-card { height: 96px; border-radius: 14px; }
+.spc-skel-label { font-size: 12px; color: #94a3b8; margin: 4px 2px 0; }
+@keyframes spcSkelShimmer { 0% { background-position: 100% 50%; } 100% { background-position: 0 50%; } }
+@media (prefers-reduced-motion: reduce) { .spc-skel-row, .spc-skel-card { animation: none; } }

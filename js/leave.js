@@ -1095,11 +1095,11 @@ function leaveRenderLists() {
 
   if (box) {
     box.innerHTML = !leaveState.loaded
-      ? `<div class="swap-empty">Loading...</div>`
+      ? spcSkeleton(4)
       : section("My requests", "fa-paper-plane", leaveState.requests.filter(r => r.mine), "You have no requests yet.");
   }
   if (approvals) {
-    if (!leaveState.loaded) { approvals.innerHTML = `<div class="swap-empty">Loading...</div>`; return; }
+    if (!leaveState.loaded) { approvals.innerHTML = spcSkeleton(4); return; }
     const waiting = leaveState.requests.filter(r => r.canDecide);
     const others = leaveState.requests.filter(r => !r.canDecide && !r.mine);
     approvals.innerHTML = leavePayrollPendingAlertHtml() +

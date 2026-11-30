@@ -505,7 +505,7 @@ async function payLoad(force, silent) {
   payrollState.month = month;
   payrollState.loading = true;
   payrollState.error = "";
-  if (!silent) box.innerHTML = `<div class="swap-empty"><i class="fa-solid fa-spinner fa-spin"></i> Loading the payroll for ${leaveEsc(payCycleLabel(month))}...</div>`;
+  if (!silent) box.innerHTML = spcSkeleton(7, { label: `Loading the payroll for ${payCycleLabel(month)}...` });
   try {
     // الإيجنت بيسحب تقريره هو بس، والأدمن كل الإيجنتس - الدورة + أيام قبلها/بعدها (التعويض بيعدّي الحدود)
     const cyc = payCycleRange(month);
