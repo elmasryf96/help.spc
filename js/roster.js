@@ -51,8 +51,10 @@ function startGlobalLiveClock() {
   // بيانات الحالة الحية لازم تتحدّث لكل المستخدمين (مش بس الأدمن في صفحة CC Pulse)
   // عشان ويدجت "Active On Shift Right Now" في الصفحة الرئيسية يفضل شغال
   if (ccPulseHomeWidgetPollTimer) clearInterval(ccPulseHomeWidgetPollTimer);
-  fetchCcPulseLiveStatus();
-  ccPulseHomeWidgetPollTimer = setInterval(fetchCcPulseLiveStatus, 10000);
+  // (30 نوفمبر) مفيش داعي نسأل السيرفر وصفحة اللوجن مفتوحة - السيرفر بيرفض أصلاً من غير لوجين
+  const pollIfLoggedIn = () => { if (localStorage.getItem("sessionToken")) fetchCcPulseLiveStatus(); };
+  pollIfLoggedIn();
+  ccPulseHomeWidgetPollTimer = setInterval(pollIfLoggedIn, 10000);
 }
 
 function isShiftActiveNow(shiftCode) {
