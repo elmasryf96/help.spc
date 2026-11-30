@@ -421,7 +421,7 @@ async function notesUploadPending(noteId) {
 async function notesRemoveAttachment(noteId, fileId) {
   const n = notesState.notes.find(x => x.id === noteId);
   const a = n && (n.attachments || []).find(x => x.fileId === fileId);
-  if (!a || !confirm(`Remove "${a.name}" from this note?`)) return;
+  if (!a || !await spcConfirm(`Remove "${a.name}" from this note?`, { danger: true, okText: "Remove" })) return;
   try {
     const res = await notesPost({ action: "deleteNoteAttachment", id: noteId, fileId });
     if (!res || res.status !== "success") throw new Error((res && res.message) || "Could not remove the file");
@@ -661,7 +661,7 @@ async function notesSetDone(id, done, fromAlarm) {
 async function notesDelete(id) {
   const n = notesState.notes.find(x => x.id === id);
   if (!n) return;
-  if (!confirm(`Delete "${n.title}" permanently? This can't be undone.`)) return;
+  if (!await spcConfirm(`Delete "${n.title}" permanently? This can't be undone.`, { danger: true, okText: "Delete" })) return;
   try {
     const res = await notesPost({ action: "deleteNote", id });
     if (!res || res.status !== "success") throw new Error((res && res.message) || "Could not delete the note");

@@ -750,9 +750,9 @@ function paySaveSalary(agent) {
 }
 
 // 🚪 إنهاء الخدمة: المرتب بيتحسب لحد آخر يوم بس (والتعويض مابيعدّيش اليوم ده) - undo = يرجع عادي
-function payEndService(agent, undo) {
+async function payEndService(agent, undo) {
   if (undo) {
-    if (!confirm(`Undo end of service for ${agent}?\n\nHis salary will be counted for the whole month again.`)) return;
+    if (!await spcConfirm(`Undo end of service for ${agent}?\n\nHis salary will be counted for the whole month again.`)) return;
     payRun({ op: "setEndDate", agent, date: "" });
     return;
   }
@@ -761,7 +761,7 @@ function payEndService(agent, undo) {
   if (d === null) return;
   const date = String(d).trim();
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) { payMsg("⚠️ Please write the date like " + today, "error"); return; }
-  if (!confirm(`Close ${agent}'s salary on ${leaveFmtDate(date)}?\n\nSalary and deductions are counted until that day only. Any time he still had to make up after it is deducted. You can undo this any time.`)) return;
+  if (!await spcConfirm(`Close ${agent}'s salary on ${leaveFmtDate(date)}?\n\nSalary and deductions are counted until that day only. Any time he still had to make up after it is deducted. You can undo this any time.`, { danger: true, okText: "Close salary" })) return;
   payRun({ op: "setEndDate", agent, date });
 }
 

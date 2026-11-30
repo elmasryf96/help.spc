@@ -1643,7 +1643,7 @@ async function ccpSendDailyReportNow() {
   const d = new Date(Date.UTC(parseInt(uae.year, 10), parseInt(uae.month, 10) - 1, parseInt(uae.day, 10) - 1));
   const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
   const label = `${d.getUTCDate()} ${months[d.getUTCMonth()]} ${d.getUTCFullYear()}`;
-  if (!confirm(`Send the Queue and Agent Report for ${label} to all managers now?`)) return;
+  if (!await spcConfirm(`Send the Queue and Agent Report for ${label} to all managers now?`)) return;
 
   const btn = document.getElementById("ccpSendReportBtn");
   const oldLabel = btn ? btn.innerHTML : "";
@@ -2328,9 +2328,9 @@ async function ccpSaveEditModal() {
 
 // زرار "Undo" - بيمسح النقطة اللي المودال فاتح عليها دلوقتي خالص (مش تعديل، مسح فعلي من الشيت)
 // متاح بس لما بنعدل نقطة موجودة بالفعل (ccpEditState.originalTime مش فاضي)
-function ccpDeleteEditPoint() {
+async function ccpDeleteEditPoint() {
   if (!ccpEditState || !ccpEditState.originalTime) return;
-  if (!confirm("Delete this status change? This cannot be undone.")) return;
+  if (!await spcConfirm("Delete this status change? This cannot be undone.", { danger: true, okText: "Delete" })) return;
 
   const saveBtn = document.getElementById("ccpEditSaveBtn");
   const delBtn = document.getElementById("ccpEditDeleteBtn");
@@ -2426,12 +2426,12 @@ function attachCcPulseSessionListEditHandlers() {
 // حذف مباشر لسطر في قايمة الـ Sessions من غير ما نفتح المودال الأول - نفس فعل "Undo" جوه المودال
 // (deleteAgentStatusPoint) بس خطوة واحدة بدل اتنين. مفيد خصوصًا للسيجمنتات اللي أصلاً بتتعدل من هنا لأنها
 // صغيرة جدًا وصعبة على التايم لاين
-function ccpDeleteSessionRow_(row) {
+async function ccpDeleteSessionRow_(row) {
   if (!isAdmin()) return;
   const agentName = row.getAttribute("data-agent") || "";
   const originalTime = row.getAttribute("data-time") || "";
   if (!agentName || !originalTime) return;
-  if (!confirm("Delete this status change? This cannot be undone.")) return;
+  if (!await spcConfirm("Delete this status change? This cannot be undone.", { danger: true, okText: "Delete" })) return;
 
   const btn = row.querySelector(".ccp-session-delete-btn");
   if (btn) { btn.disabled = true; btn.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i>`; }

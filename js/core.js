@@ -392,3 +392,93 @@ if (typeof window !== "undefined") {
     setInterval(checkSystemHealth, 60000);
   });
 }
+
+// ============================================================
+// 💬 (30 نوفمبر) رسايل وتأكيدات بشكل البورتال بدل نوافذ المتصفح الرمادية
+// - spcToast(msg, type): رسالة صغيرة بتظهر تحت وتختفي لوحدها (success / error / warning / info)
+// - spcConfirm(msg, {okText, danger}): نافذة تأكيد بترجع Promise<true/false>
+// - alert() القديمة اتحولت لـ spcToast أوتوماتيك (بتختار اللون من أول الرسالة ✅ ❌ ⚠️)
+// ============================================================
+(function setupSpcDialogs() {
+  if (typeof document === "undefined" || window.__spcDialogsReady) return;
+  window.__spcDialogsReady = true;
+
+  const style = document.createElement("style");
+  style.textContent = `
+    #spcToastStack{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:100000;display:flex;flex-direction:column;gap:8px;align-items:center;pointer-events:none;width:min(92vw,520px)}
+    .spc-toast{pointer-events:auto;width:100%;box-sizing:border-box;padding:12px 16px;border-radius:14px;color:#1f2937;font-weight:600;font-size:14px;line-height:1.45;white-space:pre-line;
+      background:rgba(255,255,255,.82);backdrop-filter:blur(14px) saturate(160%);-webkit-backdrop-filter:blur(14px) saturate(160%);
+      border:1px solid rgba(255,255,255,.7);box-shadow:0 10px 30px rgba(0,0,0,.15);border-left:6px solid #64748b;
+      opacity:0;transform:translateY(12px);transition:opacity .25s ease,transform .25s ease;display:flex;gap:10px;align-items:flex-start}
+    .spc-toast.show{opacity:1;transform:translateY(0)}
+    .spc-toast.success{border-left-color:#16a34a}.spc-toast.error{border-left-color:#dc2626}.spc-toast.warning{border-left-color:#d97706}.spc-toast.info{border-left-color:#2563eb}
+    .spc-toast-x{margin-left:auto;background:none;border:none;font-size:18px;line-height:1;cursor:pointer;color:#6b7280;padding:0 2px}
+    #spcConfirmOverlay{position:fixed;inset:0;z-index:100001;background:rgba(15,23,42,.35);backdrop-filter:blur(3px);display:flex;align-items:center;justify-content:center;padding:16px;opacity:0;transition:opacity .2s ease}
+    #spcConfirmOverlay.show{opacity:1}
+    .spc-confirm-box{width:min(460px,100%);border-radius:18px;padding:22px 22px 18px;background:rgba(255,255,255,.9);backdrop-filter:blur(18px) saturate(160%);-webkit-backdrop-filter:blur(18px) saturate(160%);
+      border:1px solid rgba(255,255,255,.8);box-shadow:0 20px 50px rgba(0,0,0,.25);transform:scale(.96);transition:transform .2s ease}
+    #spcConfirmOverlay.show .spc-confirm-box{transform:scale(1)}
+    .spc-confirm-msg{white-space:pre-line;font-size:15px;line-height:1.55;color:#1f2937;margin-bottom:18px}
+    .spc-confirm-actions{display:flex;gap:10px;justify-content:flex-end}
+    .spc-confirm-actions button{border:none;border-radius:10px;padding:9px 18px;font-weight:700;font-size:14px;cursor:pointer}
+    .spc-confirm-cancel{background:rgba(100,116,139,.15);color:#334155}
+    .spc-confirm-ok{background:#2563eb;color:#fff}.spc-confirm-ok.danger{background:#dc2626}
+  `;
+  document.head.appendChild(style);
+
+  window.spcToast = function (message, type) {
+    const text = String(message == null ? "" : message);
+    if (!type) {
+      if (/^\s*(❌|⛔)/.test(text) || /fail|error|could not|couldn't/i.test(text)) type = "error";
+      else if (/^\s*✅/.test(text)) type = "success";
+      else if (/^\s*⚠️/.test(text)) type = "warning";
+      else type = "info";
+    }
+    let stack = document.getElementById("spcToastStack");
+    if (!stack) { stack = document.createElement("div"); stack.id = "spcToastStack"; document.body.appendChild(stack); }
+    const el = document.createElement("div");
+    el.className = `spc-toast ${type}`;
+    el.setAttribute("role", type === "error" ? "alert" : "status");
+    const span = document.createElement("span");
+    span.textContent = text;
+    const close = document.createElement("button");
+    close.className = "spc-toast-x"; close.type = "button"; close.textContent = "×"; close.setAttribute("aria-label", "Close");
+    el.appendChild(span); el.appendChild(close);
+    stack.appendChild(el);
+    requestAnimationFrame(() => el.classList.add("show"));
+    const remove = () => { el.classList.remove("show"); setTimeout(() => el.remove(), 260); };
+    close.onclick = remove;
+    setTimeout(remove, type === "error" || type === "warning" ? 7000 : 4000);
+  };
+
+  window.spcConfirm = function (message, opts) {
+    opts = opts || {};
+    return new Promise(resolve => {
+      const prev = document.getElementById("spcConfirmOverlay");
+      if (prev) prev.remove();
+      const overlay = document.createElement("div");
+      overlay.id = "spcConfirmOverlay";
+      const box = document.createElement("div");
+      box.className = "spc-confirm-box"; box.setAttribute("role", "dialog"); box.setAttribute("aria-modal", "true");
+      const msg = document.createElement("div");
+      msg.className = "spc-confirm-msg"; msg.textContent = String(message == null ? "" : message);
+      const actions = document.createElement("div"); actions.className = "spc-confirm-actions";
+      const cancel = document.createElement("button"); cancel.type = "button"; cancel.className = "spc-confirm-cancel"; cancel.textContent = opts.cancelText || "Cancel";
+      const ok = document.createElement("button"); ok.type = "button"; ok.className = "spc-confirm-ok" + (opts.danger ? " danger" : ""); ok.textContent = opts.okText || "OK";
+      actions.appendChild(cancel); actions.appendChild(ok);
+      box.appendChild(msg); box.appendChild(actions); overlay.appendChild(box);
+      document.body.appendChild(overlay);
+      requestAnimationFrame(() => overlay.classList.add("show"));
+      const done = (val) => { document.removeEventListener("keydown", onKey, true); overlay.classList.remove("show"); setTimeout(() => overlay.remove(), 200); resolve(val); };
+      const onKey = (e) => { if (e.key === "Escape") { e.preventDefault(); done(false); } else if (e.key === "Enter") { e.preventDefault(); done(true); } };
+      document.addEventListener("keydown", onKey, true);
+      cancel.onclick = () => done(false);
+      ok.onclick = () => done(true);
+      overlay.addEventListener("click", (e) => { if (e.target === overlay) done(false); });
+      setTimeout(() => ok.focus(), 50);
+    });
+  };
+
+  // أي alert() قديمة في الكود بقت رسالة بشكل البورتال
+  window.alert = function (message) { window.spcToast(message); };
+})();

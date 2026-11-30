@@ -871,7 +871,7 @@ async function leaveSendRequest() {
 
   const pv = leavePreviewDays(from, to);
   const daysTxt = `${pv.work.length} working day${pv.work.length === 1 ? "" : "s"} (${leaveFmtRange(from, to)})`;
-  if (!confirm(forOther
+  if (!await spcConfirm(forOther
     ? `Save ${type} for ${agent} - ${daysTxt}?\n\nIt will be approved and the roster updated right away. ${agent} gets a portal notification (no email).`
     : `Send a ${type} request for ${daysTxt}?\n\nThe admins will be notified by email.`)) return;
 
@@ -921,7 +921,7 @@ async function leaveSendCompensation() {
   const what = swap
     ? `Day Off Swap${forWho}?\n\nAbsent: ${leaveFmtDate(absentEl.value)} -> becomes Swapped (paid)\nWill work on: ${leaveFmtDate(workedEl.value)} (day off -> same shift)`
     : `compensation${forWho}?\n\nAbsent: ${leaveFmtDate(absentEl.value)}\nWorked instead: ${leaveFmtDate(workedEl.value)}`;
-  if (!confirm(`${isAdminNow ? "Save" : "Send"} this ${what}${isAdminNow ? "\n\nIt will be approved and the roster updated right away." : "\n\nAn admin needs to approve it."}`)) return;
+  if (!await spcConfirm(`${isAdminNow ? "Save" : "Send"} this ${what}${isAdminNow ? "\n\nIt will be approved and the roster updated right away." : "\n\nAn admin needs to approve it."}`)) return;
 
   leaveState.busy = true;
   if (btn) btn.disabled = true;
@@ -959,11 +959,11 @@ async function leaveRespond(id, decision) {
     ? `\n\n⚠️ ${leaveFmtDate(req.from)} is in a payroll period that is already closed (before ${leaveFmtDate(cycleStart)}). Approving changes that closed period.` : "";
   if (decision === "approve" && req.type === DAY_OFF_SWAP_TYPE) {
     const sh = (req.days && req.days[0] && req.days[0].shift) || "the same shift";
-    if (!confirm(`Approve ${who} Day Off Swap?\n\nAbsent: ${leaveFmtDate(req.from)} -> becomes Swapped (paid)\nDay off ${leaveFmtDate(req.to)} -> becomes ${sh} in the roster${closedWarn}`)) return;
+    if (!await spcConfirm(`Approve ${who} Day Off Swap?\n\nAbsent: ${leaveFmtDate(req.from)} -> becomes Swapped (paid)\nDay off ${leaveFmtDate(req.to)} -> becomes ${sh} in the roster${closedWarn}`)) return;
   } else if (decision === "approve" && req.type === COMPENSATION_TYPE) {
-    if (!confirm(`Approve ${who} compensation?\n\nAbsent: ${leaveFmtDate(req.from)} -> becomes Compensated\nWorked instead: ${leaveFmtDate(req.to)}${closedWarn}`)) return;
+    if (!await spcConfirm(`Approve ${who} compensation?\n\nAbsent: ${leaveFmtDate(req.from)} -> becomes Compensated\nWorked instead: ${leaveFmtDate(req.to)}${closedWarn}`)) return;
   } else if (decision === "approve") {
-    if (!confirm(`Approve ${who} ${req.type} (${leaveFmtRange(req.from, req.to)}, ${req.days.length} day${req.days.length === 1 ? "" : "s"})?\n\nThe roster will be updated right away.${closedWarn}`)) return;
+    if (!await spcConfirm(`Approve ${who} ${req.type} (${leaveFmtRange(req.from, req.to)}, ${req.days.length} day${req.days.length === 1 ? "" : "s"})?\n\nThe roster will be updated right away.${closedWarn}`)) return;
   } else if (decision === "reject") {
     const n = prompt(`Reject ${who} ${req.type} (${leaveFmtRange(req.from, req.to)})?\n\nOptional note for the agent:`, "");
     if (n === null) return;
@@ -972,7 +972,7 @@ async function leaveRespond(id, decision) {
     const msg = req.status === "Approved"
       ? `Cancel this approved ${req.type}?\n\nThe original shifts will be put back in the roster.`
       : "Cancel this leave request?";
-    if (!confirm(msg)) return;
+    if (!await spcConfirm(msg)) return;
   }
 
   leaveState.busy = true;

@@ -6,9 +6,10 @@
 // ============================================================
 // 🚨 FORCE LOGOUT ALL USERS (بعد رفع تعديل جديد على الموقع)
 // ============================================================
-function forceLogoutAllUsersBtn() {
-  const confirmed = confirm(
-    "This will immediately log out every user (including you) on every device within seconds, and send them back to the login page.\n\nAre you sure you want to continue?"
+async function forceLogoutAllUsersBtn() {
+  const confirmed = await spcConfirm(
+    "This will immediately log out every user (including you) on every device within seconds, and send them back to the login page.\n\nAre you sure you want to continue?",
+    { danger: true, okText: "Log everyone out" }
   );
   if (!confirmed) return;
 

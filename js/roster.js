@@ -910,9 +910,9 @@ async function swapRespond(id, decision) {
     const me = swapMyName();
     const iGiveUp = (req.target.toLowerCase() === me.toLowerCase()) ? req.targetShift : req.requesterShift;
     const iTake = (req.target.toLowerCase() === me.toLowerCase()) ? req.requesterShift : req.targetShift;
-    if (!confirm(`Approve this swap?\n\nOn ${req.date} you'll work ${iTake} instead of ${iGiveUp}.\nThe roster will be updated right away and the managers will be notified by email.`)) return;
+    if (!await spcConfirm(`Approve this swap?\n\nOn ${req.date} you'll work ${iTake} instead of ${iGiveUp}.\nThe roster will be updated right away and the managers will be notified by email.`)) return;
   } else if (decision === "cancel") {
-    if (!confirm("Cancel this swap request?")) return;
+    if (!await spcConfirm("Cancel this swap request?", { danger: true, okText: "Cancel request", cancelText: "Keep it" })) return;
   }
 
   swapState.busy = true;
@@ -997,7 +997,7 @@ async function swapSendMonthReport() {
   const now = swapTodayUaeString(); // yyyy-MM-dd
   const months = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
   const label = `${months[parseInt(now.slice(5, 7), 10) - 1]} ${now.slice(0, 4)} (1 to ${parseInt(now.slice(8, 10), 10)})`;
-  if (!confirm(`Send the Shift Swap Report for ${label} to all managers now?`)) return;
+  if (!await spcConfirm(`Send the Shift Swap Report for ${label} to all managers now?`)) return;
 
   const btn = document.getElementById("swapReportBtn");
   const oldLabel = btn ? btn.innerHTML : "";
