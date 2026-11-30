@@ -1855,24 +1855,130 @@ _hydrate_ok = {"done": False}
 AGENT_STATUS_POLL_SECONDS = 1  # نزلناها من 10 لـ1 عشان الـ Break Queue يتابع حالة 3CX الحقيقية شبه لحظي (طلب فارس 2026-09-19) - التوكن متكاش فبيقين مفيش أي أوث إضافي، بس هنراقب لو 3CX بدأ يرفض/يبطئ الطلبات وقتها نرجعها لرقم أعلى
 
 
-async def log_status_change_to_sheet(client: httpx.AsyncClient, name, number, old_status, new_status):
+# ============================================================
+# 🛟 (30 نوفمبر) محدش يضيع أي تغيير حالة لو الـ Apps Script وقف
+# حصلت: جوجل طلبت موافقة جديدة على السكريبت الساعة 3 الفجر، والسيرفر فضل 10 ساعات
+# فاكر إن التسجيل ماشي (كان بيعتبر الـ redirect نجاح من غير ما يقرا الرد)، فضاعت كل الحالات.
+# دلوقتي: أي تسجيل بيتأكد إن الرد فعلاً {"status":"success"}. لو فشل، التغيير بيتحفظ
+# بتوقيته الحقيقي في طابور (وعلى الهارد كمان) ويتبعت تاني كل دقيقة بنفس الترتيب أول ما
+# السكريبت يرجع. وأي تغيير جديد والطابور فيه حاجة بيقف وراه، عشان الشيت يفضل مترتب بالوقت.
+# ============================================================
+PENDING_STATUS_LOGS_FILE = "/tmp/pending_status_logs.json"
+PENDING_FLUSH_SECONDS = 60
+_pending_status_logs: list = []
+_apps_script_health = {"last_ok": time.time(), "failing_since": None, "last_error": None}
+
+
+def _uae_now_str() -> str:
+    return (datetime.utcnow() + timedelta(hours=4)).strftime("%Y-%m-%d %H:%M:%S")
+
+
+def _mark_apps_script(ok: bool, error: str = None):
+    if ok:
+        if _apps_script_health["failing_since"]:
+            print(f"✅ الـ Apps Script رجع يرد (كان واقف من {_apps_script_health['failing_since']})")
+        _apps_script_health.update(last_ok=time.time(), failing_since=None, last_error=None)
+    else:
+        if not _apps_script_health["failing_since"]:
+            _apps_script_health["failing_since"] = time.time()
+        _apps_script_health["last_error"] = (error or "")[:200]
+
+
+def _save_pending_status_logs():
     try:
-        sheet_url = os.environ["GOOGLE_SHEET_API_URL"]
-        payload = {
-            "action": "logAgentStatusChange",
-            "name": name,
-            "number": number,
-            "oldStatus": old_status or "-",
-            "newStatus": new_status,
-        }
-        resp = await client.post(sheet_url, json=payload, timeout=30)
-        # Apps Script بيرد 302 (redirect) لما الـ doPost يتنفذ - أي 4xx/5xx معناها التسجيل مااتمش
-        if resp.status_code >= 400:
-            raise Exception(f"HTTP {resp.status_code}")
-        return True
+        with open(PENDING_STATUS_LOGS_FILE, "w", encoding="utf-8") as f:
+            json.dump(_pending_status_logs, f, ensure_ascii=False)
     except Exception as e:
-        print(f"❌ فشل تسجيل تغيير حالة {name}: {e}")
-        return False
+        print(f"⚠️ مقدرتش أحفظ طابور الحالات على الهارد: {e}")
+
+
+def _load_pending_status_logs():
+    try:
+        with open(PENDING_STATUS_LOGS_FILE, encoding="utf-8") as f:
+            items = json.load(f)
+        if isinstance(items, list):
+            _pending_status_logs[:0] = items
+            if items:
+                print(f"🛟 لقيت {len(items)} تغيير حالة مستنيين من قبل الـ Restart - هيتبعتوا")
+    except FileNotFoundError:
+        pass
+    except Exception as e:
+        print(f"⚠️ مقدرتش أقرا طابور الحالات من الهارد: {e}")
+
+
+async def _post_status_log(client: httpx.AsyncClient, payload: dict) -> bool:
+    """بيبعت سطر واحد ويتأكد إن الـ Apps Script رد بـ success فعلاً (مش صفحة موافقة/خطأ)."""
+    try:
+        resp = await client.post(os.environ["GOOGLE_SHEET_API_URL"], json=payload, timeout=30, follow_redirects=True)
+        try:
+            body = resp.json()
+        except Exception:
+            body = None
+        if resp.status_code < 400 and isinstance(body, dict) and body.get("status") == "success":
+            _mark_apps_script(True)
+            return True
+        err = f"HTTP {resp.status_code}: {(resp.text or '')[:120]}"
+    except Exception as e:
+        err = str(e)
+    _mark_apps_script(False, err)
+    print(f"❌ فشل تسجيل تغيير حالة {payload.get('name')}: {err}")
+    return False
+
+
+async def log_status_change_to_sheet(client: httpx.AsyncClient, name, number, old_status, new_status):
+    payload = {
+        "action": "logAgentStatusChange",
+        "name": name,
+        "number": number,
+        "oldStatus": old_status or "-",
+        "newStatus": new_status,
+        "timestamp": _uae_now_str(),  # التوقيت الحقيقي للتغيير، حتى لو اتبعت متأخر
+    }
+    if not _pending_status_logs and await _post_status_log(client, payload):
+        return True
+    # فشل (أو فيه طابور قبله) -> يتحفظ ويتبعت بعدين بنفس توقيته. بنرجع True عشان
+    # الـ watcher ميعيدش يسجل نفس التغيير كل ثانية بتوقيت جديد
+    _pending_status_logs.append(payload)
+    _save_pending_status_logs()
+    return True
+
+
+async def pending_status_logs_flusher():
+    _load_pending_status_logs()
+    async with httpx.AsyncClient(timeout=30) as client:
+        while True:
+            await asyncio.sleep(PENDING_FLUSH_SECONDS)
+            if not _pending_status_logs:
+                continue
+            sent = 0
+            while _pending_status_logs:
+                if not await _post_status_log(client, _pending_status_logs[0]):
+                    break
+                _pending_status_logs.pop(0)
+                sent += 1
+                if sent % 20 == 0:
+                    _save_pending_status_logs()
+            _save_pending_status_logs()
+            if sent:
+                print(f"🛟 اتبعت {sent} تغيير حالة متأخر - فاضل {len(_pending_status_logs)}")
+
+
+@app.on_event("startup")
+async def start_pending_status_logs_flusher():
+    asyncio.create_task(pending_status_logs_flusher())
+
+
+@app.get("/api/system-health", dependencies=ADMIN_ONLY)
+async def system_health():
+    """للأدمن بس: الشريط الأحمر في البورتال بيسأل هنا كل دقيقة."""
+    fs = _apps_script_health["failing_since"]
+    return {
+        "apps_script_ok": fs is None,
+        "failing_since": fs,
+        "failing_minutes": round((time.time() - fs) / 60) if fs else 0,
+        "last_error": _apps_script_health["last_error"],
+        "pending_status_logs": len(_pending_status_logs),
+    }
 
 
 async def agent_status_watcher():
@@ -2289,11 +2395,19 @@ def classify_outbound_row(row: dict):
     }
 
 
+# 🛟 (30 نوفمبر) آخر مرة الشيت أكّد إنه استلم المكالمات - لو الـ Apps Script وقف ساعات،
+# أول ما يرجع بنسحب من 3CX كل الفترة اللي فاتت (مش آخر 20 دقيقة بس)، والشيت بيتفادى التكرار
+_call_log_state = {"last_ok": time.time()}
+CALL_LOG_MAX_CATCHUP_MINUTES = 24 * 60
+
+
 async def queue_call_logger_watcher():
     async with httpx.AsyncClient(timeout=45) as client:
         while True:
             try:
-                rows = await fetch_call_log_rows(client, QUEUE_LOG_WINDOW_MINUTES)
+                minutes_since_ok = (time.time() - _call_log_state["last_ok"]) / 60
+                window = int(min(CALL_LOG_MAX_CATCHUP_MINUTES, max(QUEUE_LOG_WINDOW_MINUTES, minutes_since_ok + 10)))
+                rows = await fetch_call_log_rows(client, window)
                 groups = {}
                 for row in rows:
                     groups.setdefault(row.get("MainCallHistoryId"), []).append(row)
@@ -2311,13 +2425,33 @@ async def queue_call_logger_watcher():
                     resp = await client.post(
                         sheet_url,
                         json={"action": "logQueueCalls", "rows": payload},
-                        timeout=60,
+                        timeout=120,
+                        follow_redirects=True,
                     )
-                    print(f"📞 Call Log: بعتت {len(payload)} مكالمة (كيو + صادرة) - رد الشيت: {resp.text[:200]}")
+                    try:
+                        body = resp.json()
+                    except Exception:
+                        body = None
+                    if isinstance(body, dict) and body.get("status") == "success" and resp.status_code < 400:
+                        _call_log_state["last_ok"] = time.time()
+                        _mark_apps_script(True)
+                    else:
+                        _mark_apps_script(False, f"Call Log HTTP {resp.status_code}: {(resp.text or '')[:120]}")
+                    print(f"📞 Call Log: بعتت {len(payload)} مكالمة (آخر {window} دقيقة) - رد الشيت: {resp.text[:200]}")
+                else:
+                    _call_log_state["last_ok"] = time.time()
             except Exception as e:
                 print(f"❌ خطأ في مراقبة Call Log: {e}")
 
             await asyncio.sleep(QUEUE_LOG_POLL_SECONDS)
+
+
+@app.post("/api/admin/call-log-catchup", dependencies=ADMIN_ONLY)
+async def call_log_catchup(hours: float = 12):
+    """للأدمن: يخلّي اللفة الجاية من مراقبة الـ Call Log تسحب آخر X ساعة من 3CX (الشيت بيتفادى التكرار)."""
+    hours = max(0.5, min(24.0, hours))
+    _call_log_state["last_ok"] = time.time() - hours * 3600
+    return {"status": "success", "message": f"Next Call Log run will re-sync the last {hours} hours"}
 
 
 @app.on_event("startup")

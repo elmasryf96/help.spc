@@ -334,3 +334,61 @@ function createDevBanner(containerId, showFeedback = true) {
 
     container.insertAdjacentHTML('beforeend', bannerHTML);
 }
+
+// ============================================================
+// 🚨 (30 نوفمبر) شريط أحمر للأدمن بس لو الـ Apps Script وقف (زي لما جوجل طلبت موافقة
+// جديدة الساعة 3 الفجر وفضل واقف 10 ساعات ومحدش عرف). السيرفر بيحفظ أي حالة متسجلتش
+// ويبعتها أول ما السكريبت يرجع - الشريط بس عشان تعرف بسرعة وتصلحه.
+// ============================================================
+const SYSTEM_HEALTH_URL = `${PYTHON_BACKEND_ORIGIN}/api/system-health`;
+const APPS_SCRIPT_EDITOR_URL = "https://script.google.com/home/projects/1cTgnnry6NwxSMVlNcR7fnSLZvMJ4QPIHSVJ0STYoPGQOmBtA9kqdaKRB/edit";
+
+function renderSystemHealthBanner(info) {
+  let bar = document.getElementById("systemHealthBanner");
+  if (!info) { if (bar) bar.remove(); return; }
+  if (!bar) {
+    bar = document.createElement("div");
+    bar.id = "systemHealthBanner";
+    bar.style.cssText = "position:fixed;top:0;left:0;right:0;z-index:99999;background:#b91c1c;color:#fff;padding:10px 16px;font-weight:700;text-align:center;box-shadow:0 2px 8px rgba(0,0,0,.3);font-size:14px;";
+    document.body.appendChild(bar);
+  }
+  const mins = info.failing_minutes || 0;
+  const pending = info.pending_status_logs || 0;
+  bar.textContent = "";
+  bar.appendChild(document.createTextNode(
+    `⚠️ Google Apps Script is not responding${mins ? ` (for ${mins} min)` : ""}. ` +
+    (pending ? `${pending} status changes are saved on the server and will be logged automatically once it's fixed. ` : "") +
+    "Open the script and click Run → Review permissions → Allow. "
+  ));
+  const link = document.createElement("a");
+  link.href = APPS_SCRIPT_EDITOR_URL;
+  link.target = "_blank";
+  link.rel = "noopener";
+  link.textContent = "Open Apps Script";
+  link.style.cssText = "color:#fff;text-decoration:underline;";
+  bar.appendChild(link);
+}
+
+async function checkSystemHealth() {
+  try {
+    if (typeof isAdmin !== "function" || !isAdmin() || !localStorage.getItem("sessionToken")) {
+      renderSystemHealthBanner(null);
+      return;
+    }
+    const res = await fetch(SYSTEM_HEALTH_URL);
+    if (res.status === 503) { renderSystemHealthBanner({ failing_minutes: 0 }); return; } // مش قادر يتأكد من الجلسة = السكريبت واقف
+    if (!res.ok) return;
+    const info = await res.json();
+    // خطأ واحد عابر مش بيطلّع الشريط - لازم يكون واقف 5 دقايق على الأقل
+    renderSystemHealthBanner(!info.apps_script_ok && info.failing_minutes >= 5 ? info : null);
+  } catch (e) {
+    // السيرفر نفسه مش بيرد - مش شغلة الشريط ده
+  }
+}
+
+if (typeof window !== "undefined") {
+  window.addEventListener("load", () => {
+    setTimeout(checkSystemHealth, 5000);
+    setInterval(checkSystemHealth, 60000);
+  });
+}
