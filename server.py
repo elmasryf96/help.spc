@@ -24,9 +24,17 @@ app = FastAPI()
 # (أهم حاجة /api/agent-status اللي كل متصفح مفتوح بيطلبها كل 5 ثواني). الردود الأصغر من 1000 بايت مابتتضغطش.
 app.add_middleware(GZipMiddleware, minimum_size=1000)
 
+# 🔒 (1 ديسمبر) السيرفر بيقبل طلبات المتصفح من موقع البورتال بس (بدل "*" اللي كانت بتسمح لأي موقع).
+# لو البورتال اتنقل لدومين تاني: ضيفه في Environment Variable اسمه CORS_ALLOWED_ORIGINS على Render
+# (أكتر من دومين يتفصلوا بفاصلة). localhost مسموح عشان التجربة على الجهاز.
+CORS_ALLOWED_ORIGINS = [
+    o.strip() for o in os.environ.get("CORS_ALLOWED_ORIGINS", "https://elmasryf96.github.io").split(",") if o.strip()
+]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=CORS_ALLOWED_ORIGINS,
+    allow_origin_regex=r"https?://(localhost|127\.0\.0\.1)(:\d+)?",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -1560,143 +1568,6 @@ async def api_debug_panel_screenshot():
     return Response(content=screenshot_bytes, media_type="image/png")
 
 
-# ------------------------------------------------------------
-# 🔍 تشخيص مؤقت: بنشوف شكل بيانات المكالمات/الكيو الخام اللي 3CX بيرجعها فعليًا
-# قبل ما نبني عليها ميزة Call Log - هيتشال بعد ما نخلص التصميم
-# استخدام: /debug/3cx-calls?secret=... (نفس SYNC_SECRET)
-# ------------------------------------------------------------
-
-DEBUG_3CX_CALL_PATHS = [
-    "/xapi/v1/ActiveCalls",
-    "/xapi/v1/Queues",
-    "/xapi/v1/ReportCallLog",
-    "/xapi/v1/CallHistoryView",
-]
-
-
-@app.get("/debug/3cx-calls")
-async def debug_3cx_calls(secret: str = ""):
-    if not os.environ.get("SYNC_SECRET") or secret != os.environ.get("SYNC_SECRET"):
-        return {"status": "error", "message": "Unauthorized"}
-
-    results = {}
-    async with httpx.AsyncClient(timeout=15) as client:
-        token = await get_3cx_token(client)
-        headers = {"Authorization": f"Bearer {token}"}
-
-        for path in DEBUG_3CX_CALL_PATHS:
-            url = f"https://{THREECX_FQDN}{path}"
-            try:
-                resp = await client.get(url, headers=headers)
-                try:
-                    body_json = resp.json()
-                    entry = {"status_code": resp.status_code, "json": body_json}
-                except Exception:
-                    entry = {"status_code": resp.status_code, "raw_snippet": resp.text[:500]}
-                results[path] = entry
-            except Exception as e:
-                results[path] = {"error": str(e)}
-
-    return results
-
-
-# ------------------------------------------------------------
-# 🔍 تشخيص مؤقت: نفس تقرير سجل المكالمات اللي شفناه في الـ Network tab بالمتصفح،
-# بس بفترة أوسع (آخر N يوم) عشان نتأكد إن التوكن بتاعنا شغال معاه ونشوف شكل سجل حقيقي
-# استخدام: /debug/3cx-call-log?secret=...&days=7
-# ------------------------------------------------------------
-
-@app.get("/debug/3cx-call-log")
-async def debug_3cx_call_log(secret: str = "", days: int = 7, mode: str = "missed"):
-    if not os.environ.get("SYNC_SECRET") or secret != os.environ.get("SYNC_SECRET"):
-        return {"status": "error", "message": "Unauthorized"}
-
-    period_to = datetime.utcnow()
-    period_from = period_to - timedelta(days=days)
-
-    def fmt(dt):
-        return dt.strftime("%Y-%m-%dT%H:%M:%S.000Z").replace(":", "%3A")
-
-    def build_url(skip: int, top: int = 500):
-        path = (
-            "/xapi/v1/ReportCallLogData/Pbx.GetCallLogData("
-            f"periodFrom={fmt(period_from)},"
-            f"periodTo={fmt(period_to)},"
-            "sourceType=0,sourceFilter='',"
-            "destinationType=0,destinationFilter='',"
-            "callsType=0,callTimeFilterType=0,"
-            "callTimeFilterFrom='0%3A00%3A0',callTimeFilterTo='0%3A00%3A0',"
-            "hidePcalls=true)"
-            f"?%24top={top}&%24skip={skip}"
-        )
-        return f"https://{THREECX_FQDN}{path}"
-
-    async with httpx.AsyncClient(timeout=20) as client:
-        token = await get_3cx_token(client)
-        headers = {"Authorization": f"Bearer {token}"}
-
-        # mode=raw: نفس السلوك القديم، بيرجع أول صفحة زي ما هي من غير فلترة
-        if mode == "raw":
-            try:
-                resp = await client.get(build_url(0), headers=headers)
-                try:
-                    body = resp.json()
-                except Exception:
-                    body = {"raw_snippet": resp.text[:800]}
-                return {"status_code": resp.status_code, "body": body}
-            except Exception as e:
-                return {"error": str(e)}
-
-        # mode=missed (افتراضي): بندور صفحة صفحة على مكالمات كيو ملهاش "was replaced by"
-        # في الـ Reason بتاعها (يعني معرفتش توصل لإيجنت) أو Answered=false
-        queue_rows_seen = 0
-        matches = []
-        skip = 0
-        page_size = 500
-        max_pages = 20  # حد أقصى أماني، يعني لغاية 10,000 صف
-
-        try:
-            for _ in range(max_pages):
-                resp = await client.get(build_url(skip, page_size), headers=headers)
-                data = resp.json()
-                rows = data.get("value", [])
-                if not rows:
-                    break
-
-                for row in rows:
-                    if row.get("CallType") != "Queue":
-                        continue
-                    queue_rows_seen += 1
-                    reason = row.get("Reason", "") or ""
-                    if not row.get("Answered", False) or "was replaced by" not in reason:
-                        matches.append(row)
-                        if len(matches) >= 8:
-                            break
-
-                if len(matches) >= 8:
-                    break
-                skip += page_size
-
-            return {
-                "queue_rows_scanned": queue_rows_seen,
-                "matches_found": len(matches),
-                "examples": matches,
-            }
-        except Exception as e:
-            return {"error": str(e), "queue_rows_scanned": queue_rows_seen}
-
-
-# ------------------------------------------------------------
-# 🔍 تشخيص/معاينة: تقرير المكالمات اللي اترد عليها فعلاً - مين الإيجنت اللي رد
-# وقعد يتكلم قد ايه، عشان نحسب منها عدد المكالمات و AHT لكل إيجنت يوميًا
-# (بيربط صف الكيو "was replaced by X" بصف المكالمة الفعلي مع نفس الإيجنت
-# عن طريق نفس الـ MainCallHistoryId) - معاينة بس، لسه مش بيتكتب في أي شيت
-# استخدام: /debug/3cx-agent-calls?secret=...&days=1
-# ------------------------------------------------------------
-
-_HANDOFF_RE = re.compile(r"was replaced by .*\((\d+)\)")
-
-
 def parse_iso_duration_seconds(duration: str) -> float:
     """يحول مدة بصيغة ISO 8601 زي 'PT1M59.975875S' لعدد الثواني"""
     if not duration:
@@ -1708,133 +1579,6 @@ def parse_iso_duration_seconds(duration: str) -> float:
     minutes = float(m.group(2) or 0)
     seconds = float(m.group(3) or 0)
     return hours * 3600 + minutes * 60 + seconds
-
-
-@app.get("/debug/3cx-agent-calls")
-async def debug_3cx_agent_calls(secret: str = "", days: int = 1):
-    if not os.environ.get("SYNC_SECRET") or secret != os.environ.get("SYNC_SECRET"):
-        return {"status": "error", "message": "Unauthorized"}
-
-    period_to = datetime.utcnow()
-    period_from = period_to - timedelta(days=days)
-
-    def fmt(dt):
-        return dt.strftime("%Y-%m-%dT%H:%M:%S.000Z").replace(":", "%3A")
-
-    def build_url(skip: int, top: int = 500):
-        path = (
-            "/xapi/v1/ReportCallLogData/Pbx.GetCallLogData("
-            f"periodFrom={fmt(period_from)},"
-            f"periodTo={fmt(period_to)},"
-            "sourceType=0,sourceFilter='',"
-            "destinationType=0,destinationFilter='',"
-            "callsType=0,callTimeFilterType=0,"
-            "callTimeFilterFrom='0%3A00%3A0',callTimeFilterTo='0%3A00%3A0',"
-            "hidePcalls=true)"
-            f"?%24top={top}&%24skip={skip}"
-        )
-        return f"https://{THREECX_FQDN}{path}"
-
-    all_rows = []
-    async with httpx.AsyncClient(timeout=25) as client:
-        token = await get_3cx_token(client)
-        headers = {"Authorization": f"Bearer {token}"}
-        skip = 0
-        page_size = 500
-        try:
-            for _ in range(30):
-                resp = await client.get(build_url(skip, page_size), headers=headers)
-                data = resp.json()
-                rows = data.get("value", [])
-                if not rows:
-                    break
-                all_rows.extend(rows)
-                skip += page_size
-        except Exception as e:
-            return {"error": str(e), "rows_fetched": len(all_rows)}
-
-    groups = {}
-    for row in all_rows:
-        groups.setdefault(row.get("MainCallHistoryId"), []).append(row)
-
-    per_agent_day = {}  # (day, ext) -> stats
-
-    for rows in groups.values():
-        for row in rows:
-            if row.get("CallType") != "Queue":
-                continue
-            reason = row.get("Reason", "") or ""
-            m = _HANDOFF_RE.search(reason)
-            if not m:
-                continue
-            agent_ext = m.group(1)
-            if agent_ext not in AGENT_MAP:
-                continue
-            agent_row = next(
-                (r for r in rows if r.get("DestinationDn") == agent_ext and r.get("CallType") != "Queue"),
-                None
-            )
-            if not agent_row:
-                continue
-
-            talk = parse_iso_duration_seconds(agent_row.get("TalkingDuration", ""))
-            start = agent_row.get("StartTime", "")
-            day = start[:10] if start else "unknown"
-            key = (day, agent_ext)
-            if key not in per_agent_day:
-                per_agent_day[key] = {
-                    "name": agent_row.get("DestinationDisplayName", agent_ext),
-                    "calls": 0,
-                    "talkSeconds": 0.0,
-                }
-            per_agent_day[key]["calls"] += 1
-            per_agent_day[key]["talkSeconds"] += talk
-
-    report = []
-    distinct_days = sorted(set(day for day, _ in per_agent_day.keys()))
-
-    available_totals_by_day = {}
-    async with httpx.AsyncClient(timeout=30, follow_redirects=True) as sheet_client:
-        sheet_url = os.environ["GOOGLE_SHEET_API_URL"]
-        for day in distinct_days:
-            try:
-                resp = await sheet_client.get(
-                    sheet_url,
-                    params={"action": "allAgentsLoginTotals", "mode": "day", "date": day},
-                )
-                data = resp.json()
-                if data.get("status") == "success":
-                    available_totals_by_day[day] = {
-                        a["name"]: (a.get("totals", {}) or {}).get("Available", 0)
-                        for a in data.get("agents", [])
-                    }
-                else:
-                    available_totals_by_day[day] = {}
-            except Exception:
-                available_totals_by_day[day] = {}
-
-    for (day, ext), stats in sorted(per_agent_day.items()):
-        calls = stats["calls"]
-        talk = stats["talkSeconds"]
-        plain_name = AGENT_MAP.get(ext, stats["name"])
-        available_seconds = available_totals_by_day.get(day, {}).get(plain_name)
-        idle_seconds = max(available_seconds - talk, 0) if available_seconds else None
-        # Occupancy % = وقت الكلام ÷ (وقت الكلام + وقت الانتظار الفاضي) = وقت الكلام ÷ إجمالي وقت "Available"
-        occupancy_pct = round((talk / available_seconds) * 100, 1) if available_seconds else None
-
-        report.append({
-            "date": day,
-            "agentExt": ext,
-            "agentName": stats["name"],
-            "callsAnswered": calls,
-            "totalTalkSeconds": round(talk, 1),
-            "ahtSeconds": round(talk / calls, 1) if calls else 0,
-            "availableSeconds": available_seconds,
-            "idleSeconds": round(idle_seconds, 1) if idle_seconds is not None else None,
-            "occupancyPct": occupancy_pct,
-        })
-
-    return {"rows_scanned": len(all_rows), "groups_scanned": len(groups), "report": report}
 
 
 # ------------------------------------------------------------
