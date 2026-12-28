@@ -27,6 +27,7 @@ let cmpLastTower = "";
 let cmpSaved = null;            // { ref, name, old, failed, lang }
 let cmpOpenRef = "";
 let cmpEscalateTo = [];         // إيميل التصعيد هيروح لمين لو اليوزر ده داس (فاضية = الزرار مش بيظهر)
+let cmpFullText = "";           // الشكوى اللي نصها الطويل مفتوح كله
 let cmpFileSeq = 0;
 let cmpFileUrl = "";
 
@@ -784,11 +785,10 @@ function cmpCanPreview(mime) { return /^(image\/(?!svg)|application\/pdf|text\/p
 
 function cmpFilesHtml(files) {
   if (!files.length) return "";
-  return `<h4>Attachments (${files.length})</h4><ul class="cmp-files">${files.map(a => {
+  return `<div class="cmp-files">${files.map(a => {
     const view = cmpCanPreview(a.mime);
-    return `<li><i class="fa-solid fa-paperclip"></i><span class="cmp-file-name" dir="auto">${cmpEsc(a.name)} <small>${notesFmtSize(a.size)}, by ${cmpEsc(a.byName)}</small></span>
-      <button type="button" class="notes-btn notes-btn-primary notes-btn-sm" data-cmp-file="${cmpEsc(a.fileId)}" data-name="${cmpEsc(a.name)}" data-mime="${cmpEsc(a.mime)}"><i class="fa-solid ${view ? "fa-eye" : "fa-download"}"></i> ${view ? "View" : "Download"}</button></li>`;
-  }).join("")}</ul>`;
+    return `<button type="button" title="${notesFmtSize(a.size)}, by ${cmpEsc(a.byName)}" data-cmp-file="${cmpEsc(a.fileId)}" data-name="${cmpEsc(a.name)}" data-mime="${cmpEsc(a.mime)}"><i class="fa-solid ${view ? "fa-paperclip" : "fa-download"}"></i> <bdi>${cmpEsc(a.name)}</bdi> <small>${view ? "View" : "Download"}</small></button>`;
+  }).join("")}</div>`;
 }
 
 async function cmpOpenFile(ref, fileId, name, mime, btn) {
@@ -851,12 +851,13 @@ async function cmpOpen(ref, message) {
   cmpCloseFile();
   if (cmpOpenRef !== ref) {
     const onCard = cmpBox && cmpBox.where === "card";
-    cmpFiles.note = []; cmpBox = null; cmpDetail = null;
+    cmpFiles.note = []; cmpBox = null; cmpDetail = null; cmpFullText = "";
     if (onCard) cmpRenderList();
   }
   cmpOpenRef = ref;
   cmpEl("cmpDetailTitle").textContent = ref;
-  cmpEl("cmpDetailBody").innerHTML = (message ? `<div class="cmp-done">${cmpEsc(message)}</div>` : "") + spcSkeleton(5);
+  const plain = html => { cmpEl("cmpDetailBody").innerHTML = `<div class="cmp-d-scroll">${message ? `<div class="cmp-done">${cmpEsc(message)}</div>` : ""}${html}</div>`; };
+  plain(spcSkeleton(5));
   cmpEl("cmpDetailModal").style.display = "flex";
   try {
     const res = await cmpGet({ complaints: "detail", ref });
@@ -865,7 +866,7 @@ async function cmpOpen(ref, message) {
     cmpRenderDetail(res, message);
     cmpMarkClosedSeen(res.complaint);
   } catch (err) {
-    if (cmpOpenRef === ref) cmpEl("cmpDetailBody").innerHTML = (message ? `<div class="cmp-done">${cmpEsc(message)}</div>` : "") + `<div class="notes-empty">${cmpEsc(err.message)}</div>`;
+    if (cmpOpenRef === ref) plain(`<div class="notes-empty">${cmpEsc(err.message)}</div>`);
   }
 }
 
@@ -916,12 +917,13 @@ function cmpOps(c, where, res) {
   return ops.concat(full && res && (res.escalateTo || []).length ? ["escalate"] : []);
 }
 
-function cmpOpLabel(op) { return op === "escalate" && cmpEscalateTo.length === 1 ? `Escalate to ${cmpEscalateTo[0]}` : CMP_OPS[op].label; }
+// في نافذة التفاصيل الاسم قصير عشان الزراير كلها تبان تحت على الموبايل
+function cmpOpLabel(op, where) { return op === "called" && where === "detail" ? "Called again" : CMP_OPS[op].label; }
 
 function cmpActionsHtml(c, where, res) {
   if (cmpBox && cmpBox.ref === c.ref && cmpBox.where === where) return cmpBoxHtml(c);
   return `<div class="cmp-action-buttons">${cmpOps(c, where, res).map((op, i) =>
-    `<button type="button" class="notes-btn ${op === "escalate" ? "cmp-btn-escalate" : i ? "notes-btn-ghost" : "notes-btn-primary"}" data-cmp-box="${op}" data-ref="${cmpEsc(c.ref)}" data-where="${where}"><i class="fa-solid ${CMP_OPS[op].icon}"></i> ${cmpEsc(cmpOpLabel(op))}</button>`).join("")}</div>`;
+    `<button type="button" class="notes-btn ${op === "escalate" ? "cmp-btn-escalate" : i ? "notes-btn-ghost" : "notes-btn-primary"}" data-cmp-box="${op}" data-ref="${cmpEsc(c.ref)}" data-where="${where}"><i class="fa-solid ${CMP_OPS[op].icon}"></i> ${cmpEsc(cmpOpLabel(op, where))}</button>`).join("")}</div>`;
 }
 
 function cmpBoxHtml(c) {
@@ -958,29 +960,70 @@ function cmpOpenBox(ref, op, where) {
   if (text) { text.focus(); text.setSelectionRange(text.value.length, text.value.length); }
 }
 
+function cmpKindClass(kind) {
+  const hit = [[/^Submitted/, "submitted"], [/^(Reopened|Open)/, "open"], [/^Under Progress/, "progress"], [/^(Closed|Kept closed)/, "closed"],
+    [/^Customer called/, "called"], [/^(Escalated|Auto escalation)/, "escalated"], [/^Attached/, "file"]].find(x => x[0].test(kind));
+  return "cmp-k-" + (hit ? hit[1] : "note");
+}
+
+// الأحدث فوق. الملفات اللي نفس الشخص رفعها ورا بعض (في 10 دقايق) بتبقى سطر واحد
+function cmpSteps(history) {
+  const ms = h => Date.parse(String(h.at).replace(" ", "T"));
+  const steps = [];
+  history.forEach(h => {
+    const last = steps[steps.length - 1];
+    if (h.kind === "Attached" && last && last.files && last.name === h.name && ms(h) - ms(last) < 600000) last.files.push(h.text);
+    else steps.push({ at: h.at, name: h.name, kind: h.kind, text: h.text, files: h.kind === "Attached" ? [h.text] : null });
+  });
+  return steps.reverse().map(s => {
+    if (s.files) return { ...s, label: s.files.length > 1 ? `Attached ${s.files.length} files` : "Attached a file", text: s.files.join(", ") };
+    return { ...s, label: s.kind === "Note" ? "Update" : s.kind };
+  });
+}
+
+function cmpStepBy(s) { return [s.name, cmpStamp(s.at)].filter(Boolean).join(", "); }
+
 function cmpRenderDetail(res, message) {
   const c = res.complaint;
   const closed = c.status === "Closed";
+  const body = cmpEl("cmpDetailBody");
   const row = (label, value) => value ? `<div class="cmp-field"><span>${label}</span><b dir="auto">${cmpEsc(value)}</b></div>` : "";
+  const steps = cmpSteps(res.history);
+  const latest = steps.find(s => !/^(Submitted|Attached|Auto escalation)/.test(s.kind));
+  // إعادة الرسم مابتضيعش مكان النزول ولا "More details" المفتوحة
+  const oldScroll = body.dataset.ref === c.ref && body.querySelector(".cmp-d-scroll");
+  const top = oldScroll ? oldScroll.scrollTop : 0;
+  const more = body.dataset.ref === c.ref && body.querySelector("details[open]") ? " open" : "";
+  const full = cmpFullText === c.ref;
+  body.dataset.ref = c.ref;
   cmpEscalateTo = res.escalateTo || [];
 
-  cmpEl("cmpDetailTitle").innerHTML = `${cmpEsc(c.ref)} ${cmpChipsHtml(c)}`;
-  cmpEl("cmpDetailBody").innerHTML =
-    (message ? `<div class="cmp-done">${cmpEsc(message)}</div>` : "") +
-    (closed ? "" : `<div>${cmpDueHtml(c)}</div>`) +
-    `<div class="cmp-text" dir="auto">${cmpEsc(c.text)}</div>
-    <div class="cmp-action">${cmpActionsHtml(c, "detail", res)}</div>
-    <div class="cmp-fields">
-      ${row("Tower", c.tower)}${row("Unit", c.unit)}${row("Contract", c.contract)}
-      ${row("Caller", cmpCaller(c))}${row("Phone", c.phone)}
-      ${row(c.old ? "Original date" : "Submitted", c.old ? cmpStamp(c.createdAt) : `${notesNiceStamp(c.createdAt)} by ${c.createdByName}`)}${row("Added to the tracker", c.old ? `${notesNiceStamp(c.enteredAt)} by ${c.createdByName}` : "")}${row("Assigned to", c.assignedTo.join(", "))}
-      ${row("Escalated", c.escalatedAt ? `${notesNiceStamp(c.escalatedAt)} by ${c.escalatedBy}: ${c.escalateReason}` : "")}
-      ${row("Follow up", closed ? "" : c.followUp)}
+  cmpEl("cmpDetailTitle").innerHTML = `<span>${cmpEsc(c.ref)}</span>${cmpChipsHtml(c)}${cmpDueHtml(c)}`;
+  body.innerHTML = `<div class="cmp-d-who">
+      <div><b>${cmpEsc(c.tower)} / ${cmpEsc(c.unit)}</b><span dir="auto">${cmpEsc(cmpCaller(c))}</span>${c.phone ? `<span>${cmpEsc(c.phone)}</span>` : ""}</div>
+      <details${more}><summary>More details</summary><div class="cmp-fields">
+        ${row("Contract", c.contract)}${row(c.old ? "Original date" : "Submitted", c.old ? cmpStamp(c.createdAt) : `${notesNiceStamp(c.createdAt)} by ${c.createdByName}`)}${row("Added to the tracker", c.old ? `${notesNiceStamp(c.enteredAt)} by ${c.createdByName}` : "")}${row("Assigned to", c.assignedTo.join(", "))}
+        ${row("Escalated", c.escalatedAt ? `${notesNiceStamp(c.escalatedAt)} by ${c.escalatedBy}: ${c.escalateReason}` : "")}
+        ${row("Follow up", closed ? "" : c.followUp)}
+      </div></details>
     </div>
-    ${closed ? `<div class="cmp-done" dir="auto"><b>Closed${c.closedBy ? ` by ${cmpEsc(c.closedBy)}` : ""}, ${cmpEsc(cmpStamp(c.closedAt))}</b>\n${cmpEsc(c.resolution)}</div>` : ""}
-    ${cmpFilesHtml(c.attachments)}
-    <h4>History</h4>
-    <ul class="cmp-history">${res.history.slice().reverse().map(h => `<li><b>${cmpEsc(h.kind)}</b> ${h.name ? `${cmpEsc(h.name)}, ` : ""}${cmpEsc(cmpStamp(h.at))}${h.text ? `<div dir="auto">${cmpEsc(h.text)}</div>` : ""}</li>`).join("")}</ul>`;
+    ${message ? `<div class="cmp-done cmp-d-msg" role="status">${cmpEsc(message)}</div>` : ""}
+    <div class="cmp-d-scroll" tabindex="0" role="region" aria-label="Complaint and history">
+      <h4>Complaint</h4>
+      <div id="cmpDetailText" class="cmp-d-text${full ? "" : " cmp-d-cut"}" dir="auto">${cmpEsc(c.text)}</div>
+      <button type="button" id="cmpDetailMore" class="cmp-d-more" data-cmp-full>${full ? "Show less" : "Show the whole complaint"}</button>
+      ${cmpFilesHtml(c.attachments)}
+      ${closed && !(latest && latest.kind === "Closed") ? `<div class="cmp-d-now cmp-k-closed"><h4>Closed${c.closedBy ? ` by ${cmpEsc(c.closedBy)}` : ""}, ${cmpEsc(cmpStamp(c.closedAt))}</h4><div class="cmp-d-now-text" dir="auto">${cmpEsc(c.resolution)}</div></div>` : ""}
+      <div class="cmp-d-now ${latest ? cmpKindClass(latest.kind) : ""}"><h4>Latest update</h4>${latest
+        ? `<div class="cmp-d-now-text" dir="auto">${cmpEsc(latest.text || latest.label)}</div><small>${latest.text ? cmpEsc(latest.label) + ", " : ""}${cmpEsc(cmpStepBy(latest))}</small>`
+        : `<div class="cmp-d-now-text">No updates yet</div>`}</div>
+      <h4 class="cmp-d-title">History</h4>
+      <ol class="cmp-history">${steps.map(s => `<li class="${cmpKindClass(s.kind)}"><b>${cmpEsc(s.label)}</b> <small>${cmpEsc(cmpStepBy(s))}</small>${s.text ? `<div dir="auto">${cmpEsc(s.text)}</div>` : ""}</li>`).join("")}</ol>
+    </div>
+    <div class="cmp-d-foot">${cmpActionsHtml(c, "detail", res)}</div>`;
+  const text = cmpEl("cmpDetailText");
+  cmpEl("cmpDetailMore").hidden = !full && text.scrollHeight <= text.clientHeight + 2;
+  body.querySelector(".cmp-d-scroll").scrollTop = top;
 }
 
 // second: الزرار التاني في الخانة (Reopen as Under Progress)
@@ -1175,6 +1218,11 @@ document.addEventListener("click", ev => {
   if (t.closest("[data-cmp-cancel]")) { const where = cmpBox && cmpBox.where; cmpBox = null; cmpFiles.note = []; if (where) cmpDraw(where); return; }
   const contract = t.closest("[data-cmp-contract]");
   if (contract) { cmpPickContract(contract.dataset.cmpContract); return; }
+  if (t.closest("[data-cmp-full]")) {
+    cmpFullText = cmpFullText === cmpOpenRef ? "" : cmpOpenRef;
+    cmpKeepFocus(() => cmpDraw("detail"));
+    return;
+  }
   const file = t.closest("[data-cmp-file]");
   if (file) { cmpOpenFile(cmpOpenRef, file.dataset.cmpFile, file.dataset.name, file.dataset.mime, file); return; }
   const rm = t.closest("[data-cmp-file-remove]");
