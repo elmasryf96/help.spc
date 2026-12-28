@@ -6,14 +6,11 @@
             <div class="system-title">📣 Complaint Tracker</div>
 
             <div class="roster-tabs-bar notes-tabs-bar">
-                <button type="button" class="tab-btn active" data-cmp-tab="active" onclick="cmpSwitchTab('active')">
-                    <i class="fa-solid fa-folder-open"></i> Open complaints <span class="notes-count" id="cmpCountActive">0</span>
+                <button type="button" class="tab-btn active" data-cmp-tab="home" onclick="cmpSwitchTab('home')">
+                    <i class="fa-solid fa-phone" id="cmpHomeIcon"></i> <span id="cmpHomeLabel">Calls</span>
                 </button>
-                <button type="button" class="tab-btn" data-cmp-tab="new" onclick="cmpSwitchTab('new')">
-                    <i class="fa-solid fa-plus"></i> New complaint
-                </button>
-                <button type="button" class="tab-btn" data-cmp-tab="old" onclick="cmpSwitchTab('old')">
-                    <i class="fa-solid fa-clock-rotate-left"></i> Old complaint
+                <button type="button" class="tab-btn" data-cmp-tab="active" onclick="cmpSwitchTab('active')">
+                    <i class="fa-solid fa-folder-open"></i> All open <span class="notes-count" id="cmpCountActive">0</span>
                 </button>
                 <button type="button" class="tab-btn cmp-tab-closed" data-cmp-tab="closed" onclick="cmpSwitchTab('closed')">
                     <i class="fa-solid fa-box-archive"></i> Closed complaints
@@ -23,10 +20,11 @@
                 </button>
             </div>
 
-            <!-- ✍️ شكوى جديدة / قديمة (نفس الفورم، و data-cmp-old بيظهر في تاب Old بس) -->
+            <!-- ✍️ شكوى جديدة / قديمة (نفس الفورم، و data-cmp-old بيظهر لما cmpOld يتعلّم بس) -->
             <div class="agent-lookup-card" id="cmpNewCard" style="display: none;">
                 <div class="lookup-header-box"><i class="fa-solid fa-pen-to-square"></i><h3 id="cmpFormTitle">New complaint</h3></div>
                 <form id="cmpForm" class="cmp-form" oninput="cmpFormMsg('')" onsubmit="cmpSubmit(event)" novalidate>
+                    <label class="cmp-check cmp-wide"><input type="checkbox" id="cmpOld" onchange="cmpSetFormKind()"> This is an old complaint, from before the tracker</label>
                     <p class="cmp-report-hint cmp-wide" data-cmp-old style="display: none;">For complaints that happened before the tracker. Closed ones are saved without notifying anyone.</p>
                     <div class="form-group" data-cmp-old style="display: none;">
                         <label for="cmpOldDate">Original complaint date *</label>
@@ -48,7 +46,14 @@
                         <label for="cmpUnit">Unit * <small>(choose or type it)</small></label>
                         <select id="cmpUnit" class="combo-input" onchange="cmpUnitChanged()"><option value=""></option></select>
                     </div>
-                    <div class="form-group">
+                    <div id="cmpDuplicate" class="cmp-warning cmp-wide" style="display: none;"></div>
+                    <div class="form-group cmp-wide">
+                        <label>Who is it? <small>(choosing a contract fills the name, type and phone)</small></label>
+                        <input type="hidden" id="cmpContract">
+                        <div id="cmpContracts" class="cmp-contracts"></div>
+                        <div id="cmpContractMsg" class="cmp-report-hint" role="status"></div>
+                    </div>
+                    <div class="form-group cmp-wide">
                         <label for="cmpCallerType">Caller is *</label>
                         <select id="cmpCallerType" class="combo-input" onchange="cmpCallerTypeChanged()">
                             <option value="">-- Select --</option>
@@ -58,10 +63,6 @@
                         </select>
                     </div>
                     <div class="form-group">
-                        <label for="cmpContract">Contract <small>(optional)</small></label>
-                        <select id="cmpContract" class="combo-input" onchange="cmpContractChanged()"><option value="">-- Select tower first --</option></select>
-                    </div>
-                    <div class="form-group">
                         <label for="cmpCallerName">Caller name <span id="cmpCallerNameMark">*</span></label>
                         <input type="text" id="cmpCallerName" class="combo-input" maxlength="150" autocomplete="off">
                     </div>
@@ -69,7 +70,6 @@
                         <label for="cmpPhone">Caller phone <span id="cmpPhoneMark">*</span></label>
                         <input type="tel" id="cmpPhone" class="combo-input" maxlength="40" autocomplete="off" placeholder="e.g. 0501234567">
                     </div>
-                    <div id="cmpDuplicate" class="cmp-warning cmp-wide" style="display: none;"></div>
                     <div class="form-group cmp-wide">
                         <label for="cmpText">Complaint *</label>
                         <textarea id="cmpText" class="combo-input notes-textarea" rows="6" maxlength="5000" dir="auto" placeholder="What exactly is the customer complaining about?"></textarea>
@@ -98,32 +98,27 @@
                         <div id="cmpFilesList" class="notes-chips"></div>
                     </div>
                     <div class="cmp-wide">
-                        <button type="submit" id="cmpSubmitBtn" class="notes-btn notes-btn-primary"><i class="fa-solid fa-paper-plane"></i> Submit</button>
+                        <button type="submit" id="cmpSubmitBtn" class="notes-btn notes-btn-primary"><i class="fa-solid fa-paper-plane"></i> Save complaint</button>
+                        <button type="button" class="notes-btn notes-btn-ghost" onclick="cmpCancelForm()">Cancel</button>
                         <div id="cmpFormMsg" class="notes-msg" role="status" style="display: none;"></div>
                     </div>
                 </form>
             </div>
 
-            <!-- 🔎 البحث + القايمة -->
+            <!-- ✅ بعد الحفظ: الرقم + رسالة جاهزة للعميل -->
+            <div class="agent-lookup-card cmp-saved" id="cmpSavedCard" style="display: none;"></div>
+
+            <!-- 🔎 خانة واحدة للبحث + القايمة -->
             <div id="cmpListCard">
-                <form class="agent-lookup-card cmp-search" onsubmit="cmpSearch(event)">
-                    <div class="form-group">
-                        <label for="cmpSearchQ">Complaint number, contract or phone</label>
-                        <input type="text" id="cmpSearchQ" class="combo-input" placeholder="e.g. SPC-1001" autocomplete="off">
-                    </div>
-                    <div class="form-group">
-                        <label for="cmpSearchTower">Tower</label>
-                        <select id="cmpSearchTower" class="combo-input"><option value="">-- Any tower --</option></select>
-                    </div>
-                    <div class="form-group">
-                        <label for="cmpSearchUnit">Unit</label>
-                        <input type="text" id="cmpSearchUnit" class="combo-input" autocomplete="off" placeholder="e.g. 705">
-                    </div>
-                    <div class="cmp-search-actions">
+                <div class="agent-lookup-card">
+                    <form class="cmp-find" onsubmit="cmpSearch(event)">
+                        <label for="cmpSearchQ" id="cmpFindTitle">Who is calling?</label>
+                        <input type="text" id="cmpSearchQ" class="combo-input" placeholder="Phone, unit, contract or SPC number" autocomplete="off">
                         <button type="submit" class="notes-btn notes-btn-primary"><i class="fa-solid fa-magnifying-glass"></i> Search</button>
-                        <button type="button" class="notes-btn notes-btn-ghost" onclick="cmpClearSearch()">Clear</button>
-                    </div>
-                </form>
+                        <button type="button" class="notes-btn notes-btn-ghost" id="cmpClearBtn" style="display: none;" onclick="cmpClearSearch()">Clear</button>
+                        <button type="button" class="notes-btn notes-btn-ghost" onclick="cmpNew()"><i class="fa-solid fa-plus"></i> New complaint</button>
+                    </form>
+                </div>
                 <div id="cmpList" class="cmp-list"></div>
             </div>
 

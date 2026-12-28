@@ -2,6 +2,7 @@
 // 📣 COMPLAINT TRACKER (added 2026-12-28)
 // - الإيجنت يقدّم شكوى (تاور + يونت + المتصل) ويطلعله رقم SPC-xxxx
 // - Open / Under Progress / Closed - تغيير الحالة لليوزرز اللي السيرفر بيرجّعلهم canManage بس
+// - الإيجنت بيبدأ من خانة واحدة (تليفون / يونت / عقد / رقم شكوى)، والتلات مسؤولين بيبدأوا من قايمة "To do" مرتبة بالأهم
 // - 🔔 تفضل في الجرس + نافذة تذكير كل ما البورتال يتفتح، لحد ما الشكوى تتقفل
 // - بعد 48 ساعة (أو Escalate) بتنضم المسؤولة التانية - الحساب كله على السيرفر
 // الداتا في شيت "Complaints" من خلال Apps Script (Complaints.gs، بيتنادى من Leave.gs)
@@ -15,19 +16,29 @@ let cmpTowerContracts = [];     // أرقام عقود التاور المختا
 let cmpTowerSeq = 0;
 let cmpFiles = { new: [], note: [] };
 let cmpPendingRequest = { key: "", id: "" };
+let cmpRequestIds = {};         // "ref|op|text" -> رقم الطلب: إعادة المحاولة بعد قطع النت مابتتسجلش مرتين
+let cmpBox = null;              // الخانة المفتوحة { ref, op, where: "card" | "detail", error }
+let cmpDrafts = {};             // "ref|op" -> كلام لسه ماتحفظش
+let cmpDetail = null;           // آخر رد detail معروض
+let cmpAuto = {};               // الاسم والتليفون اللي اتملوا من العقد (لو الإيجنت غيّرهم مابنلمسهمش)
+let cmpWantContract = "";       // عقد اتكتب في خانة البحث - بيتختار لوحده أول ما عقود التاور توصل
+let cmpContractSeq = 0;
+let cmpLastTower = "";
+let cmpSaved = null;            // { ref, name, old, failed, lang }
 let cmpOpenRef = "";
 let cmpEscalateTo = [];         // إيميل التصعيد هيروح لمين لو اليوزر ده داس (فاضية = الزرار مش بيظهر)
 let cmpFileSeq = 0;
 let cmpFileUrl = "";
 
 function cmpEmptyState_() {
-  return { complaints: [], closedMine: [], canManage: false, loaded: false, owner: "", tab: "active", results: null, maxFileBytes: 10 * 1024 * 1024, maxFiles: 15 };
+  return { complaints: [], closedMine: [], recalled: [], canManage: false, loaded: false, owner: "", tab: "home", results: null, maxFileBytes: 10 * 1024 * 1024, maxFiles: 15 };
 }
 
 // ------------------------------------------------------------
 // أدوات
 // ------------------------------------------------------------
 function cmpEl(id) { return document.getElementById(id); }
+function cmpNewId() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 10); }
 function cmpEsc(s) { return notesEsc(s); }
 function cmpUser() { return localStorage.getItem("loggedInUser") || ""; }
 function cmpToken() { return localStorage.getItem("sessionToken") || ""; }
@@ -63,7 +74,7 @@ function cmpPost(payload) {
     method: "POST",
     headers: { "Content-Type": "text/plain;charset=utf-8" },
     body: JSON.stringify(Object.assign({ action: "requestLeave", type: "Complaint", token: cmpToken() }, payload))
-  }).then(r => r.json()).then(res => {
+  }).then(r => r.json(), () => { throw new Error("No connection, nothing you wrote is lost. Please try again"); }).then(res => {
     if (!res || res.status !== "success") throw new Error((res && res.message) || "Something went wrong, please try again");
     return res;
   });
@@ -79,7 +90,7 @@ function cmpFetchList() {
     if (!Array.isArray(res.complaints)) { const e = new Error("The complaint tracker is not set up on the server yet"); e.notReady = true; throw e; }
     const before = cmpState.loaded ? cmpState : null;
     const after = Object.assign({}, cmpState, {
-      complaints: res.complaints, closedMine: res.closedMine || [], canManage: !!res.canManage,
+      complaints: res.complaints, closedMine: res.closedMine || [], recalled: res.recalled || [], canManage: !!res.canManage,
       maxFileBytes: res.maxFileBytes || cmpState.maxFileBytes, maxFiles: res.maxFiles || cmpState.maxFiles, loaded: true, owner: cmpUser()
     });
     cmpState = after;
@@ -87,6 +98,7 @@ function cmpFetchList() {
     cmpShowReminder();
     cmpAfterChange();
     cmpRefreshResults();
+    cmpRefreshDetail();
   });
 }
 
@@ -95,6 +107,14 @@ function cmpAfterChange() {
   if (count) count.textContent = String(cmpState.complaints.length);
   const report = cmpEl("cmpReportOpen");
   if (report) report.style.display = cmpState.canManage ? "" : "none";
+  const all = document.querySelector('[data-cmp-tab="active"]');
+  if (all) {
+    all.style.display = cmpState.canManage ? "none" : ""; // عندهم في To do خلاص
+    cmpEl("cmpHomeLabel").textContent = cmpState.canManage ? "To do" : "Calls";
+    cmpEl("cmpHomeIcon").className = "fa-solid " + (cmpState.canManage ? "fa-list-check" : "fa-phone");
+    if (cmpState.canManage && cmpState.tab === "active") { cmpSwitchTab("home"); return; }
+    cmpFindTitle();
+  }
   cmpRenderList();
   cmpCheckDuplicate();
   notesUpdateBell();
@@ -115,10 +135,14 @@ function complaintsOnServerSignal(value) {
 function complaintsClearAll() {
   cmpState = cmpEmptyState_();
   cmpLastSignal = null;
+  cmpBox = null;
+  cmpDrafts = {};
+  cmpSaved = null;
   cmpCloseDetail();
   cmpCloseReminder();
   cmpCloseReport();
   cmpResetForm();
+  if (cmpEl("cmpSavedCard")) { cmpEl("cmpSavedCard").replaceChildren(); cmpEl("cmpSearchQ").value = ""; }
   cmpAfterChange();
 }
 
@@ -126,6 +150,25 @@ function complaintsClearAll() {
 setInterval(() => {
   if (cmpToken() && cmpState.complaints.some(c => !c.overdue && c.dueAt <= Date.now())) cmpFetchList().catch(() => {});
 }, 60000);
+
+// ⏳ العداد اللي على الشكاوى المفتوحة
+function cmpCountdown(dueAt) {
+  const left = dueAt - Date.now(), hours = Math.floor(Math.abs(left) / 3600000);
+  const span = hours >= 48 ? `${Math.floor(hours / 24)} days` : hours >= 1 ? `${hours}h` : `${Math.max(1, Math.floor(Math.abs(left) / 60000))} min`;
+  return { text: `${span} ${left > 0 ? "left" : "late"}`, cls: "cmp-due" + (left <= 0 ? " cmp-due-late" : left < 6 * 3600000 ? " cmp-due-soon" : "") };
+}
+
+function cmpDueHtml(c) {
+  if (c.status === "Closed") return "";
+  const d = cmpCountdown(c.dueAt);
+  return `<span class="${d.cls}" data-cmp-due="${c.dueAt}">${d.text}</span>`;
+}
+
+setInterval(() => document.querySelectorAll("[data-cmp-due]").forEach(el => {
+  const d = cmpCountdown(Number(el.dataset.cmpDue));
+  el.textContent = d.text;
+  el.className = d.cls;
+}), 30000);
 
 // ------------------------------------------------------------
 // 🔔 الإشعارات
@@ -155,7 +198,10 @@ function complaintsBellItems() {
   const closed = cmpState.closedMine.filter(c => !seen.includes(c.ref + "|" + c.closedAt)).map(c => ({
     id: c.ref, overdue: false, title: `✅ ${c.ref} - ${c.tower} / ${c.unit}`, text: `Closed by ${c.closedBy}`, sort: "1" + c.closedAt
   }));
-  return open.concat(closed);
+  const recalled = cmpState.recalled.filter(c => c.notify).map(c => ({
+    id: c.ref, overdue: true, title: `☎️ ${c.ref} - ${c.tower} / ${c.unit}`, text: "The customer called again after it was closed", sort: "0" + c.recallAt
+  }));
+  return recalled.concat(open, closed);
 }
 
 function cmpAnnounce(before, after) {
@@ -170,6 +216,8 @@ function cmpAnnounce(before, after) {
     else if (c.escalated && !prev.escalated) cmpToast(`🚨 ${c.ref} was escalated`, c.escalateReason || "48 hours passed and it is still not closed", c.ref);
     else if (c.updatedAt !== prev.updatedAt) cmpToast(`📣 Update on ${c.ref}`, c.lastUpdate, c.ref);
   });
+  after.recalled.filter(c => c.notify && !before.recalled.some(b => b.ref === c.ref && b.recallAt === c.recallAt) && !c.lastUpdate.startsWith(me + ":"))
+    .forEach(c => cmpToast(`☎️ ${c.ref}: the customer called again`, "This complaint was already closed", c.ref));
   after.closedMine.filter(c => old[c.ref] && c.closedBy !== me).forEach(c => cmpToast(`✅ ${c.ref} is closed`, c.resolution, c.ref));
 }
 
@@ -177,7 +225,9 @@ function cmpToast(head, text, ref) {
   const stack = cmpEl("notesToastStack");
   if (!stack) return;
   const el = document.createElement("div");
-  el.className = "notes-toast";
+  el.className = "notes-toast cmp-toast";
+  text = String(text || "");
+  if (text.length > 140) text = text.slice(0, 140) + "...";
   el.innerHTML = `<div><b>${cmpEsc(head)}</b>${cmpEsc(text)}</div><button type="button" class="notes-toast-x" aria-label="Close">&times;</button>`;
   el.onclick = e => { el.remove(); if (!e.target.closest(".notes-toast-x")) cmpOpen(ref); };
   stack.appendChild(el);
@@ -190,10 +240,10 @@ function cmpShowReminder() {
   if (cmpReminderToken === cmpToken()) return;
   cmpReminderToken = cmpToken();
   if (cmpOpenRef) return; // فاتح شكوى بالفعل - مانغطيش عليها
-  const items = cmpState.complaints.filter(c => c.notify);
+  const items = cmpSort(cmpState.complaints.filter(c => c.notify));
   if (!items.length) return;
   cmpEl("cmpReminderTitle").textContent = `🔔 ${items.length} complaint${items.length === 1 ? " is" : "s are"} still open`;
-  cmpEl("cmpReminderBody").innerHTML = items.map(cmpCardHtml).join("");
+  cmpEl("cmpReminderBody").innerHTML = items.map(c => cmpCardHtml(c, true)).join("");
   cmpEl("cmpReminderModal").style.display = "flex";
 }
 
@@ -207,64 +257,116 @@ function cmpCloseReminder() {
 // ------------------------------------------------------------
 function initComplaintsPage() {
   cmpLoadTowers();
-  cmpSwitchTab("active");
+  cmpSwitchTab("home");
   cmpFetchList().catch(err => {
     if (!cmpState.loaded) cmpEl("cmpList").innerHTML = `<div class="notes-empty">${cmpEsc(err.message)}</div>`;
   });
 }
 
+// home = خانة البحث (أو To do للمسؤولين) | active = كل المفتوح | closed | new = الفورم | saved = بعد الحفظ
 function cmpSwitchTab(tab) {
   cmpState.tab = tab;
+  if (cmpBox && cmpBox.where === "card") cmpBox = null;
   cmpResetSearch();
-  document.querySelectorAll("[data-cmp-tab]").forEach(b => b.classList.toggle("active", b.getAttribute("data-cmp-tab") === tab));
-  const form = tab === "new" || tab === "old";
-  cmpEl("cmpNewCard").style.display = form ? "block" : "none";
-  cmpEl("cmpListCard").style.display = form ? "none" : "block";
-  if (form) cmpSetFormKind(tab === "old");
+  const lit = tab === "new" || tab === "saved" ? "home" : tab;
+  document.querySelectorAll("[data-cmp-tab]").forEach(b => b.classList.toggle("active", b.getAttribute("data-cmp-tab") === lit));
+  cmpEl("cmpNewCard").style.display = tab === "new" ? "block" : "none";
+  cmpEl("cmpSavedCard").style.display = tab === "saved" ? "block" : "none";
+  cmpEl("cmpListCard").style.display = lit === "home" && tab !== "home" ? "none" : "block";
+  cmpFindTitle();
+  if (tab === "new") cmpSetFormKind();
   cmpRenderList();
+}
+
+function cmpFindTitle() {
+  cmpEl("cmpFindTitle").textContent = cmpState.tab === "closed" ? "Search the closed complaints" : cmpState.canManage ? "Find a complaint" : "Who is calling?";
 }
 
 function cmpChipsHtml(c) {
   const cls = { "Open": "open", "Under Progress": "progress", "Closed": "closed" }[c.status] || "open";
   return `<span class="cmp-chip cmp-chip-${cls}">${cmpEsc(c.status)}</span>` +
     (c.old ? `<span class="cmp-chip cmp-chip-old">Old</span>` : "") +
-    (c.escalated && c.status !== "Closed" ? `<span class="cmp-chip cmp-chip-escalated">${c.escalatedAt ? "Escalated" : "Over 48 hours"}</span>` : "");
+    (c.escalated && c.status !== "Closed" ? `<span class="cmp-chip cmp-chip-escalated">${c.escalatedAt ? "Escalated" : "Over 48 hours"}</span>` : "") +
+    (c.calls ? `<span class="cmp-chip cmp-chip-escalated">Called again${c.calls > 1 ? ` ${c.calls} times` : ""}</span>` : "");
 }
 
-function cmpCardHtml(c) {
-  return `<button type="button" class="cmp-card${c.status === "Closed" ? " cmp-card-closed" : c.escalated ? " cmp-card-escalated" : ""}" data-cmp-open="${cmpEsc(c.ref)}">
-    <span class="cmp-card-top"><b>${cmpEsc(c.ref)}</b>${cmpChipsHtml(c)}<span class="cmp-card-when">${cmpEsc(cmpStamp(c.createdAt))}</span></span>
-    <span class="cmp-card-place">${cmpEsc(c.tower)} / ${cmpEsc(c.unit)}</span>
-    <span class="cmp-card-text" dir="auto">${cmpEsc(c.text)}</span>
-    <span class="cmp-card-meta">${cmpEsc(cmpCaller(c))}, by ${cmpEsc(c.createdByName)}</span>
-    <span class="cmp-card-foot">${c.attachments.length ? `<span><i class="fa-solid fa-paperclip"></i> ${c.attachments.length} file${c.attachments.length === 1 ? "" : "s"}</span>` : ""}<span class="cmp-card-view"><i class="fa-solid fa-eye"></i> View</span></span>
-  </button>`;
+// الأهم فوق: اللي معمول لها Escalate، وبعدها الأقرب لـ 48 ساعة
+function cmpSort(items) {
+  return items.slice().sort((a, b) => (b.escalatedAt ? 1 : 0) - (a.escalatedAt ? 1 : 0) || a.dueAt - b.dueAt);
+}
+
+function cmpCardHtml(c, plain) {
+  const last = c.lastUpdate && !c.lastUpdate.startsWith("Submitted by ") && (c.status !== "Closed" || c.recallAt) ? c.lastUpdate : "";
+  return `<div class="cmp-card${c.status === "Closed" ? " cmp-card-closed" : c.escalated ? " cmp-card-escalated" : ""}">
+    <button type="button" class="cmp-card-main" data-cmp-open="${cmpEsc(c.ref)}">
+      <span class="cmp-card-top"><b>${cmpEsc(c.ref)}</b>${cmpChipsHtml(c)}${cmpDueHtml(c)}</span>
+      <span class="cmp-card-place">${cmpEsc(c.tower)} / ${cmpEsc(c.unit)}</span>
+      <span class="cmp-card-text" dir="auto">${cmpEsc(c.text)}</span>
+      <span class="cmp-card-meta">${cmpEsc([cmpCaller(c), c.phone].filter(Boolean).join(", "))}. Added by ${cmpEsc(c.createdByName)}, ${cmpEsc(cmpStamp(c.createdAt))}${c.status === "Closed" ? `. Closed ${cmpEsc(cmpStamp(c.closedAt))}` : ""}</span>
+      ${last ? `<span class="cmp-card-last"><span dir="auto">${cmpEsc(last)}</span></span>` : ""}
+      <span class="cmp-card-foot">${c.attachments.length ? `<span><i class="fa-solid fa-paperclip"></i> ${c.attachments.length} file${c.attachments.length === 1 ? "" : "s"}</span>` : ""}<span class="cmp-card-view"><i class="fa-solid fa-eye"></i> View</span></span>
+    </button>
+    ${plain ? "" : cmpActionsHtml(c, "card")}
+  </div>`;
+}
+
+const cmpEmpty = text => `<div class="notes-empty">${text}</div>`;
+
+// بيعيد الرسم من غير ما اللي بيكتب يفقد مكانه
+function cmpKeepFocus(draw) {
+  const el = document.activeElement, id = el && el.id, from = el && el.selectionStart, to = el && el.selectionEnd;
+  draw();
+  const again = id && document.activeElement !== el && cmpEl(id);
+  if (!again) return;
+  again.focus({ preventScroll: true });
+  if (typeof from === "number") try { again.setSelectionRange(from, to); } catch (e) { /* مش خانة كتابة */ }
 }
 
 function cmpRenderList() {
   const box = cmpEl("cmpList");
-  if (!box || cmpState.tab === "new" || cmpState.tab === "old") return;
-  const closed = cmpState.tab === "closed";
-  if (cmpState.results) {
-    const { items, total } = cmpState.results;
-    box.innerHTML = items.length
-      ? items.map(cmpCardHtml).join("") + (total > items.length ? `<div class="notes-empty">Showing ${items.length} of ${total} <button type="button" class="notes-btn notes-btn-ghost notes-btn-sm" onclick="cmpLoadMore(this)">Load more</button></div>` : "")
-      : `<div class="notes-empty">No ${closed ? "closed " : ""}complaints found</div>`;
-    return;
-  }
-  if (closed) { if (cmpToken()) cmpSearch(); else box.innerHTML = ""; }
-  else if (!cmpState.loaded) box.innerHTML = spcSkeleton(4);
-  else box.innerHTML = cmpState.complaints.length ? cmpState.complaints.map(cmpCardHtml).join("") : `<div class="notes-empty">No open complaints 🎉</div>`;
+  if (!box || cmpState.tab === "new" || cmpState.tab === "saved") return;
+  cmpEl("cmpClearBtn").style.display = cmpState.results && cmpState.results.params.q ? "" : "none";
+  if (cmpState.results) { cmpKeepFocus(() => { box.innerHTML = cmpResultsHtml(); }); return; }
+  if (cmpState.tab === "closed") { if (cmpToken()) cmpSearch(); else box.innerHTML = ""; return; }
+  if (!cmpState.loaded) { box.innerHTML = spcSkeleton(4); return; }
+  const open = cmpSort(cmpState.complaints);
+  const mine = open.filter(c => c.mine);
+  cmpKeepFocus(() => {
+    box.innerHTML = cmpState.tab === "active" ? open.map(c => cmpCardHtml(c)).join("") || cmpEmpty("No open complaints 🎉")
+      : cmpState.canManage ? cmpTodoHtml(open)
+      : `<h3 class="cmp-list-title">Your open complaints</h3>` + (mine.map(c => cmpCardHtml(c)).join("") || cmpEmpty("You have no open complaints"));
+  });
 }
 
-// تاب Open: البحث في كل الشكاوى (المقفولة بتظهر تحت وعليها Closed). تاب Closed: المقفولة بس، ومن غير بحث = كلها
+function cmpResultsHtml() {
+  const { params, items, total } = cmpState.results;
+  const title = params.q ? `<h3 class="cmp-list-title">${total ? `${total} complaint${total === 1 ? "" : "s"}` : "No complaints"} for ${cmpEsc(params.q)}</h3>` : "";
+  if (!items.length) {
+    return title + (params.scope === "closed" ? cmpEmpty("No closed complaints found")
+      : `<div class="notes-empty">Nothing is registered with this yet<br><button type="button" class="notes-btn notes-btn-primary" onclick="cmpNew()"><i class="fa-solid fa-plus"></i> New complaint</button></div>`);
+  }
+  return title + items.map(c => cmpCardHtml(c)).join("") +
+    (total > items.length ? `<div class="notes-empty">Showing ${items.length} of ${total} <button type="button" class="notes-btn notes-btn-ghost notes-btn-sm" onclick="cmpLoadMore(this)">Load more</button></div>` : "");
+}
+
+// 📋 "أعمل إيه دلوقتي": متأخرة / جديدة / مستنية رد
+function cmpTodoHtml(open) {
+  const late = c => c.dueAt <= Date.now();
+  const group = (cls, title, hint, items) => `<section class="cmp-col ${cls}"><h3><b>${items.length}</b> ${title} <small>${hint}</small></h3>${items.map(c => cmpCardHtml(c)).join("") || cmpEmpty("Nothing here")}</section>`;
+  return (cmpState.recalled.length ? `<h3 class="cmp-list-title">Called again after closing</h3>${cmpState.recalled.map(c => cmpCardHtml(c)).join("")}` : "") +
+    `<div class="cmp-cols">${group("cmp-col-late", "Late", "More than 48 hours", open.filter(late))}${group("", "New", "Nobody started yet", open.filter(c => !late(c) && c.status === "Open"))}${group("", "Waiting for a reply", "Under Progress", open.filter(c => !late(c) && c.status !== "Open"))}</div>`;
+}
+
+// البحث في كل الشكاوى (المقفولة بتظهر تحت وعليها Closed). تاب Closed: المقفولة بس، ومن غير بحث = كلها
 function cmpSearch(event) {
   if (event) event.preventDefault();
-  const params = {
-    complaints: "search", scope: cmpState.tab === "closed" ? "closed" : "all",
-    q: cmpEl("cmpSearchQ").value.trim(), tower: cmpEl("cmpSearchTower").value, unit: cmpEl("cmpSearchUnit").value.trim()
-  };
-  if (params.scope === "all" && !params.q && !params.tower && !params.unit) { spcToast("Type a complaint number, contract or phone, or choose the tower and unit", "warning"); return; }
+  const params = { complaints: "search", scope: cmpState.tab === "closed" ? "closed" : "all", q: cmpEl("cmpSearchQ").value.trim() };
+  if (params.scope === "all" && !params.q) {
+    if (cmpState.results) cmpClearSearch();
+    else spcToast("Type a phone, unit, contract or complaint number", "warning");
+    return;
+  }
+  if (cmpBox && cmpBox.where === "card") cmpBox = null;
   cmpEl("cmpList").innerHTML = spcSkeleton(3);
   cmpRunSearch(params, []);
 }
@@ -298,8 +400,6 @@ function cmpRefreshResults() {
 function cmpResetSearch() {
   cmpSearch.seq = (cmpSearch.seq || 0) + 1;
   cmpEl("cmpSearchQ").value = "";
-  cmpEl("cmpSearchUnit").value = "";
-  $("#cmpSearchTower").val("").trigger("change.select2");
   cmpState.results = null;
 }
 
@@ -322,7 +422,6 @@ function cmpFillSelect(id, options, extra) {
 function cmpFillTowers() {
   const options = cmpTowers.map(t => ({ value: t.name, text: t.name }));
   cmpFillSelect("cmpTower", [{ value: "", text: "-- Select tower --" }].concat(options));
-  cmpFillSelect("cmpSearchTower", [{ value: "", text: "-- Any tower --" }].concat(options));
   cmpFillUnits();
   cmpFillContracts();
 }
@@ -353,13 +452,53 @@ function cmpFillUnits(keep) {
   if (keep) $("#cmpUnit").val(keep).trigger("change.select2");
 }
 
+// عقود اليونت المختارة كأزرار. message: بيتعرض مكانهم (تحميل / خطأ)
 function cmpFillContracts(message) {
-  const unit = $("#cmpUnit").val() || "";
-  const forUnit = cmpTowerContracts.filter(c => cmpUnitsMatch(cmpUnitOfContract(c), unit));
-  const list = unit && forUnit.length ? forUnit : cmpTowerContracts;
-  const first = message || (!$("#cmpTower").val() ? "-- Select tower first --" : list.length ? "-- No contract --" : "-- No contracts found --");
-  cmpFillSelect("cmpContract", [{ value: "", text: first }].concat(list.map(c => ({ value: c, text: c }))));
-  cmpEl("cmpContract").disabled = cmpEl("cmpCallerType").value === "Not registered";
+  const box = cmpEl("cmpContracts");
+  if (!box) return;
+  const unit = $("#cmpUnit").val() || "", chosen = cmpEl("cmpContract").value;
+  const list = unit ? cmpTowerContracts.filter(c => cmpUnitsMatch(cmpUnitOfContract(c), unit)) : [];
+  box.innerHTML = list.map(c => `<button type="button" class="cmp-contract" data-cmp-contract="${cmpEsc(c)}" aria-pressed="${c === chosen}"><b>${cmpEsc(c)}</b><span>${cmpContractType(c)}</span></button>`).join("") ||
+    `<div class="cmp-report-hint">${message || (!cmpEl("cmpTower").value || !unit ? "The contracts of the unit show here after you choose the tower and unit" : "No contract found for this unit, fill in the details below")}</div>`;
+}
+
+// آخر جزء في رقم العقد: O + رقم = مالك، T + رقم = مستأجر، غير كده الإيجنت يختار
+function cmpContractType(contractNo) {
+  const last = String(contractNo).split("-").pop().trim();
+  return /^O\d+$/i.test(last) ? "Owner" : /^T\d+$/i.test(last) ? "Tenant" : "";
+}
+
+function cmpSetContract(contractNo) {
+  cmpContractSeq++;
+  const input = cmpEl("cmpContract");
+  cmpEl("cmpContractMsg").textContent = "";
+  if (input.value === contractNo) return;
+  // اللي اتملى من العقد القديم ومحدش عدّله بيتمسح
+  Object.keys(cmpAuto).forEach(id => { if (cmpEl(id).value === cmpAuto[id]) cmpEl(id).value = ""; });
+  cmpAuto = {};
+  input.value = contractNo;
+  cmpFillContracts();
+}
+
+function cmpPickContract(contractNo) {
+  const again = cmpEl("cmpContract").value === contractNo; // ضغطة تانية = إلغاء الاختيار
+  cmpSetContract(again ? "" : contractNo);
+  if (again) return;
+  cmpFillUnits(cmpUnitOfContract(contractNo) || $("#cmpUnit").val());
+  const type = cmpContractType(contractNo);
+  if (type) cmpEl("cmpCallerType").value = type;
+  const seq = cmpContractSeq, msg = cmpEl("cmpContractMsg");
+  msg.textContent = "Getting the name and phone, you can keep typing the complaint...";
+  fetch(`${PYTHON_BACKEND_CONTRACT_DETAIL_URL}?tower=${encodeURIComponent(cmpEl("cmpTower").value)}&contract=${encodeURIComponent(contractNo)}`)
+    .then(r => { if (!r.ok) throw new Error("contract " + r.status); return r.json(); })
+    .then(d => {
+      if (seq !== cmpContractSeq) return;
+      const fill = (id, value) => { if (value && !cmpEl(id).value.trim()) { cmpEl(id).value = value; cmpAuto[id] = value; } };
+      fill("cmpCallerName", String(d.customer_name || "").trim());
+      fill("cmpPhone", String(d.phone || "").trim());
+      msg.textContent = d.customer_name ? "" : "The name is not in the system, please type it";
+    })
+    .catch(() => { if (seq === cmpContractSeq) msg.textContent = "Could not get the name, please type it"; });
 }
 
 // نفس قاعدة complaintUnitMatch_ على السيرفر: "705" = "T1_705"
@@ -373,8 +512,10 @@ function cmpTowerChanged() {
   const seq = ++cmpTowerSeq;
   const tower = (cmpTowers || []).find(t => t.name === cmpEl("cmpTower").value);
   cmpTowerContracts = [];
-  cmpFillUnits();
-  cmpFillContracts(tower && tower.id ? "-- Loading contracts... --" : "");
+  cmpSetContract("");
+  cmpFillUnits(cmpLastTower ? "" : $("#cmpUnit").val()); // يونت مكتوبة قبل ما التاور يتحدد بتفضل
+  cmpLastTower = tower ? tower.name : "";
+  cmpFillContracts(tower && tower.id ? "Loading the contracts..." : "");
   cmpCheckDuplicate();
   if (!tower || !tower.id) return;
   fetch(`${PYTHON_BACKEND_CONTRACT_NUMBERS_URL}?property_id=${encodeURIComponent(tower.id)}`)
@@ -384,31 +525,22 @@ function cmpTowerChanged() {
       cmpTowerContracts = (data.contracts || []).map(c => c.contract_no);
       cmpFillUnits($("#cmpUnit").val()); // لو الإيجنت كتب اليونت قبل ما العقود توصل
       cmpFillContracts();
+      const want = cmpWantContract.toUpperCase().replace(/[^A-Z0-9]/g, "");
+      const found = want && cmpTowerContracts.find(c => c.toUpperCase().replace(/[^A-Z0-9]/g, "") === want);
+      if (found) { cmpFillUnits(cmpUnitOfContract(found)); cmpPickContract(found); cmpCheckDuplicate(); }
     })
-    .catch(() => { if (seq === cmpTowerSeq) cmpFillContracts("-- Could not load contracts, you can continue without one --"); });
+    .catch(() => { if (seq === cmpTowerSeq) cmpFillContracts("Could not load the contracts, you can continue without one"); });
 }
 
 function cmpUnitChanged() {
-  const contract = $("#cmpContract").val();
+  const contract = cmpEl("cmpContract").value;
+  if (contract && !cmpUnitsMatch(cmpUnitOfContract(contract), $("#cmpUnit").val())) cmpSetContract("");
   cmpFillContracts();
-  if (contract && $(`#cmpContract option`).toArray().some(o => o.value === contract) && cmpUnitsMatch(cmpUnitOfContract(contract), $("#cmpUnit").val())) {
-    $("#cmpContract").val(contract).trigger("change.select2");
-  }
-  cmpCheckDuplicate();
-}
-
-function cmpContractChanged() {
-  const contract = $("#cmpContract").val();
-  const unit = cmpUnitOfContract(contract || "");
-  if (!contract || !unit || $("#cmpUnit").val()) return;
-  $("#cmpUnit").val(unit).trigger("change.select2");
   cmpCheckDuplicate();
 }
 
 function cmpCallerTypeChanged() {
-  const off = cmpEl("cmpCallerType").value === "Not registered";
-  if (off) $("#cmpContract").val("").trigger("change.select2");
-  cmpEl("cmpContract").disabled = off;
+  if (cmpEl("cmpCallerType").value === "Not registered") cmpSetContract("");
 }
 
 function cmpDuplicates() {
@@ -439,6 +571,10 @@ function cmpResetForm() {
   form.reset();
   cmpTowerSeq++;
   cmpTowerContracts = [];
+  cmpAuto = {};
+  cmpLastTower = "";
+  cmpWantContract = "";
+  cmpSetContract("");
   cmpFiles.new = [];
   cmpRenderFiles("new");
   $("#cmpTower").val("").trigger("change.select2");
@@ -448,11 +584,39 @@ function cmpResetForm() {
   cmpCheckDuplicate();
   cmpEl("cmpOldHistory").replaceChildren();
   cmpAddOldHistory();
-  cmpOldStatusChanged();
+  cmpSetFormKind();
 }
 
-// 🕰️ نفس الفورم للشكوى الجديدة والقديمة - الخانات الزيادة بتظهر في تاب Old بس
-function cmpSetFormKind(old) {
+function cmpFormDirty() {
+  return !!(["cmpText", "cmpCallerName", "cmpPhone", "cmpOldResolution"].some(id => cmpEl(id).value.trim()) || cmpFiles.new.length || cmpEl("cmpTower").value);
+}
+
+// ➕ شكوى جديدة باللي مكتوب في خانة البحث (تليفون / يونت / عقد)
+async function cmpNew() {
+  const q = cmpState.tab === "closed" ? "" : cmpEl("cmpSearchQ").value.trim();
+  if (cmpFormDirty() && await spcConfirm("You have a complaint that is not saved yet.", { okText: "Continue it", cancelText: "Start a new one" })) { cmpSwitchTab("new"); return; }
+  cmpResetForm();
+  cmpSwitchTab("new");
+  if (cmpPlainDigits(q).length >= 7 && /^[+\d\s()\-.]+$/.test(cmpPlain(q))) cmpEl("cmpPhone").value = q;
+  else if (/^[^\s-]+-.+-[^\s-]+$/.test(q)) { cmpWantContract = q; cmpFillUnits(cmpUnitOfContract(q).toUpperCase()); }
+  else if (/\d/.test(q) && q.length <= 20 && !/^spc/i.test(q)) cmpFillUnits(q);
+  else if (q && !/\d/.test(q)) cmpEl("cmpCallerName").value = q;
+  cmpEl("cmpNewCard").scrollIntoView({ block: "nearest" });
+}
+
+async function cmpCancelForm() {
+  if (cmpFormDirty() && !await spcConfirm("Discard this complaint? It is not saved.", { okText: "Discard", cancelText: "Keep writing", danger: true })) return;
+  cmpResetForm();
+  cmpSwitchTab("home");
+}
+
+// أرقام عربي -> إنجليزي (نفس complaintPlain_ على السيرفر)
+function cmpPlain(v) { return String(v || "").replace(/[\u0660-\u0669]/g, d => String(d.charCodeAt(0) - 0x0660)); }
+function cmpPlainDigits(v) { return cmpPlain(v).replace(/\D/g, ""); }
+
+// 🕰️ نفس الفورم للشكوى الجديدة والقديمة - الخانات الزيادة بتظهر لما cmpOld يتعلّم بس
+function cmpSetFormKind() {
+  const old = cmpEl("cmpOld").checked;
   document.querySelectorAll("#cmpForm [data-cmp-old]").forEach(el => { el.style.display = old ? "" : "none"; });
   cmpEl("cmpFormTitle").textContent = old ? "Old complaint" : "New complaint";
   ["cmpCallerNameMark", "cmpPhoneMark"].forEach(id => { cmpEl(id).textContent = old ? "(if known)" : "*"; });
@@ -463,7 +627,7 @@ function cmpSetFormKind(old) {
 }
 
 function cmpOldStatusChanged() {
-  const show = cmpState.tab === "old" && cmpEl("cmpOldStatus").value === "Closed";
+  const show = cmpEl("cmpOld").checked && cmpEl("cmpOldStatus").value === "Closed";
   document.querySelectorAll("#cmpForm [data-cmp-old-closed]").forEach(el => { el.style.display = show ? "" : "none"; });
 }
 
@@ -510,11 +674,11 @@ async function cmpSubmit(event) {
     contract: cmpEl("cmpContract").value || "", callerName: cmpEl("cmpCallerName").value.trim(),
     phone: cmpEl("cmpPhone").value.trim(), text: cmpEl("cmpText").value.trim()
   };
-  const isOld = cmpState.tab === "old";
+  const isOld = cmpEl("cmpOld").checked;
   const missing = [["tower", "Tower"], ["unit", "Unit"], ["callerType", "Caller is"], ["callerName", "Caller name"], ["phone", "Caller phone"], ["text", "Complaint"]]
     .filter(f => !data[f[0]] && !(isOld && (f[0] === "callerName" || f[0] === "phone"))).map(f => f[1]);
   if (missing.length) { cmpFormMsg("Please fill in: " + missing.join(", "), "error"); return; }
-  if ((!isOld || data.phone) && data.phone.replace(/\D/g, "").length < 7) { cmpFormMsg("Please enter a valid phone number", "error"); return; }
+  if ((!isOld || data.phone) && cmpPlainDigits(data.phone).length < 7) { cmpFormMsg("Please enter a valid phone number", "error"); return; }
   if (isOld) {
     const old = cmpOldFormData();
     if (old.error) { cmpFormMsg(old.error, "error"); return; }
@@ -528,20 +692,47 @@ async function cmpSubmit(event) {
 
     // نفس البيانات بعد خطأ شبكة = نفس الـ requestId، فالسيرفر مايعملش شكوى مكررة
     const key = JSON.stringify(data);
-    if (cmpPendingRequest.key !== key) cmpPendingRequest = { key, id: Date.now().toString(36) + Math.random().toString(36).slice(2, 10) };
+    if (cmpPendingRequest.key !== key) cmpPendingRequest = { key, id: cmpNewId() };
     cmpFormMsg("Submitting...", "info");
     const res = await cmpPost(Object.assign({ op: isOld ? "createOld" : "create", requestId: cmpPendingRequest.id }, data));
     cmpPendingRequest = { key: "", id: "" };
     const failed = await cmpUpload(res.ref, "new", text => cmpFormMsg(text, "info"));
     cmpResetForm();
     cmpFetchList().catch(() => {});
-    cmpSwitchTab(data.status === "Closed" ? "closed" : "active");
-    await cmpOpen(res.ref, `✅ ${isOld ? "Old complaint saved" : "Complaint submitted"}. The reference number is ${res.ref}` + (failed.length ? `\n⚠️ Not uploaded: ${failed.join(", ")}. Add them again below.` : ""));
+    cmpSaved = { ref: res.ref, name: data.callerName, old: isOld, failed, lang: "en" };
+    cmpSwitchTab("saved");
+    cmpRenderSaved();
   } catch (err) {
     cmpFormMsg(err.message || String(err), "error");
   } finally {
     btn.disabled = false;
   }
+}
+
+// ✅ الرقم + رسالة جاهزة تتنسخ للعميل (الشكوى القديمة من غير رسالة)
+function cmpRenderSaved() {
+  const s = cmpSaved;
+  const text = s.lang === "ar"
+    ? `أهلًا ${s.name}،\nتم تسجيل شكواك برقم ${s.ref}، وفريقنا يتابعها.\nمن فضلك احتفظ بهذا الرقم لأي متابعة.`
+    : `Hello ${s.name},\nYour complaint is registered under number ${s.ref} and our team is following it up.\nPlease keep this number for any follow-up.`;
+  const lang = (key, label) => `<button type="button" class="notes-btn notes-btn-sm ${s.lang === key ? "notes-btn-primary" : "notes-btn-ghost"}" aria-pressed="${s.lang === key}" onclick="cmpSaved.lang='${key}'; cmpRenderSaved()">${label}</button>`;
+  cmpEl("cmpSavedCard").innerHTML = `<div class="cmp-saved-title">${s.old ? "Old complaint saved" : "Complaint saved"}. The reference number is</div>
+    <div class="cmp-saved-ref">${cmpEsc(s.ref)}</div>
+    ${s.failed.length ? `<div class="cmp-warning">Not uploaded: ${cmpEsc(s.failed.join(", "))}. Open the complaint and attach them again.</div>` : ""}
+    ${s.old ? "" : `<div class="cmp-saved-head"><b>Message for the customer</b> ${lang("en", "English")} ${lang("ar", "عربي")}</div>
+    <div id="cmpSavedText" class="cmp-text" dir="${s.lang === "ar" ? "rtl" : "ltr"}">${cmpEsc(text)}</div>`}
+    <div class="cmp-action-buttons">
+      ${s.old ? "" : `<button type="button" class="notes-btn notes-btn-primary" onclick="cmpCopySaved()"><i class="fa-solid fa-copy"></i> Copy message</button>`}
+      <button type="button" class="notes-btn notes-btn-ghost" data-cmp-open="${cmpEsc(s.ref)}"><i class="fa-solid fa-eye"></i> Open the complaint</button>
+      <button type="button" class="notes-btn notes-btn-ghost" onclick="cmpSwitchTab('home'); cmpEl('cmpSearchQ').focus()"><i class="fa-solid fa-phone"></i> Next call</button>
+    </div>`;
+}
+
+function cmpCopySaved() {
+  const el = cmpEl("cmpSavedText");
+  const manual = () => { getSelection().selectAllChildren(el); spcToast("Press Ctrl + C to copy the selected message", "warning"); };
+  if (!navigator.clipboard) { manual(); return; }
+  navigator.clipboard.writeText(el.textContent).then(() => spcToast("Message copied", "success"), manual);
 }
 
 // ------------------------------------------------------------
@@ -562,7 +753,11 @@ function cmpAddFiles(input, kind) {
 function cmpRenderFiles(kind) {
   const box = cmpEl(kind === "new" ? "cmpFilesList" : "cmpNoteFilesList");
   if (!box) return;
-  box.innerHTML = cmpFiles[kind].map((f, i) => `<span class="notes-file-chip">${cmpEsc(f.name)} <small>${notesFmtSize(f.size)}</small>` +
+  box.innerHTML = cmpFilesChips(kind);
+}
+
+function cmpFilesChips(kind) {
+  return cmpFiles[kind].map((f, i) => `<span class="notes-file-chip">${cmpEsc(f.name)} <small>${notesFmtSize(f.size)}</small>` +
     `<button type="button" class="notes-file-x" data-cmp-file-remove="${kind}|${i}" aria-label="Remove file">&times;</button></span>`).join("");
 }
 
@@ -573,7 +768,8 @@ async function cmpUpload(ref, kind, progress) {
     progress(`Uploading ${i + 1} of ${files.length}: ${files[i].name}...`);
     try {
       const dataB64 = await notesReadFileB64(files[i]);
-      await cmpPost({ op: "upload", ref, name: files[i].name, mime: files[i].type || "application/octet-stream", dataB64 });
+      const send = { op: "upload", ref, name: files[i].name, mime: files[i].type || "application/octet-stream", dataB64, requestId: cmpNewId() };
+      await cmpPost(send).catch(() => cmpPost(send)); // محاولة تانية بنفس الرقم: لو الأولى اتحفظت مابيتكررش
     } catch (err) {
       failed.push(`${files[i].name} (${err.message || err})`);
     }
@@ -652,7 +848,12 @@ function cmpCloseFile() {
 async function cmpOpen(ref, message) {
   cmpCloseReminder();
   notesHideBellPanel();
-  if (cmpOpenRef !== ref) cmpFiles.note = [];
+  cmpCloseFile();
+  if (cmpOpenRef !== ref) {
+    const onCard = cmpBox && cmpBox.where === "card";
+    cmpFiles.note = []; cmpBox = null; cmpDetail = null;
+    if (onCard) cmpRenderList();
+  }
   cmpOpenRef = ref;
   cmpEl("cmpDetailTitle").textContent = ref;
   cmpEl("cmpDetailBody").innerHTML = (message ? `<div class="cmp-done">${cmpEsc(message)}</div>` : "") + spcSkeleton(5);
@@ -660,6 +861,7 @@ async function cmpOpen(ref, message) {
   try {
     const res = await cmpGet({ complaints: "detail", ref });
     if (cmpOpenRef !== ref) return;
+    cmpDetail = res;
     cmpRenderDetail(res, message);
     cmpMarkClosedSeen(res.complaint);
   } catch (err) {
@@ -667,90 +869,180 @@ async function cmpOpen(ref, message) {
   }
 }
 
+// حد تاني غيّر الشكوى وهي مفتوحة قدامي: نجيب آخر حالة من غير ما اللي بيتكتب يضيع
+async function cmpRefreshDetail() {
+  const ref = cmpOpenRef, shown = cmpDetail && cmpDetail.complaint;
+  if (!shown || shown.ref !== ref || (cmpBox && cmpBox.busy)) return;
+  const now = cmpState.complaints.concat(cmpState.recalled, cmpState.closedMine).find(c => c.ref === ref);
+  if (now ? now.updatedAt === shown.updatedAt && now.escalated === shown.escalated : shown.status === "Closed") return;
+  try {
+    const res = await cmpGet({ complaints: "detail", ref });
+    if (cmpOpenRef !== ref || (cmpBox && cmpBox.busy)) return;
+    const changed = res.complaint.updatedAt !== shown.updatedAt;
+    cmpDetail = res;
+    if (cmpBox && cmpBox.where === "detail" && !cmpOps(res.complaint, "detail", res).includes(cmpBox.op)) cmpBox = null;
+    cmpKeepFocus(() => cmpRenderDetail(res, changed ? `Just updated. ${res.complaint.lastUpdate}` : ""));
+  } catch (e) { /* الإشارة الجاية هتحاول تاني */ }
+}
+
 function cmpCloseDetail() {
   cmpOpenRef = "";
+  cmpDetail = null;
+  if (cmpBox && cmpBox.where === "detail") cmpBox = null;
+  cmpFiles.note = [];
   cmpCloseFile();
   const m = cmpEl("cmpDetailModal");
   if (m) m.style.display = "none";
+}
+
+// كل زرار بيفتح خانته لوحده بسؤال واضح. need: الكلام إجباري
+const CMP_OPS = {
+  called: { label: "Customer called again", icon: "fa-phone-volume", ask: "What did the customer say?", ok: "Save the call", done: "The call is saved in the history" },
+  progress: { label: "Under Progress", icon: "fa-spinner", ask: "What is happening now?", ok: "Set Under Progress", done: "The complaint is Under Progress" },
+  note: { label: "Add update", icon: "fa-comment", ask: "What is new?", need: "Write the update first", ok: "Save update", done: "Update saved" },
+  close: { label: "Close", icon: "fa-check", ask: "How was it solved?", need: "Write how it was solved first", ok: "Close complaint", done: "The complaint is closed. You can find it any time in Closed complaints" },
+  reopen: { label: "Reopen", icon: "fa-rotate-left", ask: "Why is it open again?", ok: "Reopen as Open", ok2: "Reopen as Under Progress", done: "The complaint is open again" },
+  keep: { label: "Keep closed", icon: "fa-check", ask: "What did you tell the customer?", ok: "Keep it closed", done: "The complaint stays closed" },
+  escalate: { label: "Escalate", icon: "fa-triangle-exclamation", ask: "Why does it need escalating?", need: "Write a short reason first", ok: "Escalate" }
+};
+
+// الزراير المتاحة لليوزر ده على الشكوى دي. res (رد detail) بيحدد Escalate: الإيجنت -> الاتنين، عبد الرحمن -> ندى، ندى وفارس -> مفيش
+function cmpOps(c, where, res) {
+  const closed = c.status === "Closed", full = where === "detail";
+  let ops;
+  if (!cmpState.canManage) ops = full ? ["called", "note"] : ["called"];
+  else if (closed) ops = ["reopen"].concat(c.recallAt ? ["keep"] : [], full ? ["called", "note"] : []);
+  else ops = c.status === "Open" ? ["progress", "close"].concat(full ? ["note", "called"] : []) : ["note", "close"].concat(full ? ["called"] : []);
+  return ops.concat(full && res && (res.escalateTo || []).length ? ["escalate"] : []);
+}
+
+function cmpOpLabel(op) { return op === "escalate" && cmpEscalateTo.length === 1 ? `Escalate to ${cmpEscalateTo[0]}` : CMP_OPS[op].label; }
+
+function cmpActionsHtml(c, where, res) {
+  if (cmpBox && cmpBox.ref === c.ref && cmpBox.where === where) return cmpBoxHtml(c);
+  return `<div class="cmp-action-buttons">${cmpOps(c, where, res).map((op, i) =>
+    `<button type="button" class="notes-btn ${op === "escalate" ? "cmp-btn-escalate" : i ? "notes-btn-ghost" : "notes-btn-primary"}" data-cmp-box="${op}" data-ref="${cmpEsc(c.ref)}" data-where="${where}"><i class="fa-solid ${CMP_OPS[op].icon}"></i> ${cmpEsc(cmpOpLabel(op))}</button>`).join("")}</div>`;
+}
+
+function cmpBoxHtml(c) {
+  const op = CMP_OPS[cmpBox.op];
+  const off = cmpBox.busy ? " disabled" : "";
+  return `<div class="cmp-box">
+    <label for="cmpActionText">${op.ask}${op.need ? "" : ` <small>(optional)</small>`}</label>
+    <textarea id="cmpActionText" class="combo-input notes-textarea notes-textarea-sm" maxlength="2000" dir="auto"${off}>${cmpEsc(cmpDrafts[c.ref + "|" + cmpBox.op] || "")}</textarea>
+    ${cmpBox.op === "escalate" ? `<div class="cmp-report-hint">An email goes to ${cmpEsc(cmpEscalateTo.join(" and "))} now.</div>` : ""}
+    <input type="file" id="cmpNoteFiles" multiple style="display: none;" onchange="cmpAddFiles(this, 'note')">
+    <div id="cmpNoteFilesList" class="notes-chips">${cmpFilesChips("note")}</div>
+    <div class="cmp-action-buttons">
+      <button type="button" class="notes-btn ${cmpBox.op === "escalate" ? "cmp-btn-escalate" : "notes-btn-primary"}" data-cmp-save="1"${off}>${op.ok}</button>
+      ${op.ok2 ? `<button type="button" class="notes-btn notes-btn-primary" data-cmp-save="2"${off}>${op.ok2}</button>` : ""}
+      <button type="button" class="notes-btn notes-btn-ghost" onclick="cmpEl('cmpNoteFiles').click()"${off}><i class="fa-solid fa-paperclip"></i> Attach</button>
+      <button type="button" class="notes-btn notes-btn-ghost" data-cmp-cancel${off}>Cancel</button>
+    </div>
+    <div id="cmpActionMsg" class="notes-msg notes-msg-${cmpBox.error ? "error" : "info"}" role="status" style="display: ${cmpBox.error || cmpBox.busy ? "block" : "none"};">${cmpEsc(cmpBox.error || "Saving...")}</div>
+  </div>`;
+}
+
+function cmpDraw(where) {
+  if (where === "detail") { if (cmpDetail && cmpOpenRef) cmpRenderDetail(cmpDetail); } else cmpRenderList();
+}
+
+function cmpOpenBox(ref, op, where) {
+  if (cmpBox && cmpBox.busy) return;
+  const before = cmpBox;
+  cmpBox = { ref, op, where };
+  cmpFiles.note = [];
+  if (before && before.where !== where) cmpDraw(before.where);
+  cmpDraw(where);
+  const text = cmpEl("cmpActionText");
+  if (text) { text.focus(); text.setSelectionRange(text.value.length, text.value.length); }
 }
 
 function cmpRenderDetail(res, message) {
   const c = res.complaint;
   const closed = c.status === "Closed";
   const row = (label, value) => value ? `<div class="cmp-field"><span>${label}</span><b dir="auto">${cmpEsc(value)}</b></div>` : "";
-  const btn = (op, cls, icon, label) => `<button type="button" class="notes-btn ${cls}" data-cmp-do="${op}"><i class="fa-solid ${icon}"></i> ${label}</button>`;
-  const buttons = [btn("note", "notes-btn-ghost", "fa-comment", "Add note")];
-  if (res.canManage) {
-    if (closed) buttons.push(btn("Open", "notes-btn-ghost", "fa-rotate-left", "Reopen as Open"));
-    buttons.push(btn("Under Progress", "notes-btn-primary", "fa-spinner", closed ? "Reopen as Under Progress" : c.status === "Open" ? "Set Under Progress" : "Update follow up"));
-    if (!closed) buttons.push(btn("Closed", "notes-btn-ok", "fa-check", "Close complaint"));
-  }
-  // السيرفر بيحدد: الإيجنت -> عبد الرحمن وندى، عبد الرحمن -> ندى بس، ندى وفارس -> مفيش زرار
   cmpEscalateTo = res.escalateTo || [];
-  if (cmpEscalateTo.length) buttons.push(btn("escalate", "cmp-btn-escalate", "fa-triangle-exclamation", cmpEscalateTo.length === 1 ? `Escalate to ${cmpEsc(cmpEscalateTo[0])}` : "Escalate"));
 
   cmpEl("cmpDetailTitle").innerHTML = `${cmpEsc(c.ref)} ${cmpChipsHtml(c)}`;
   cmpEl("cmpDetailBody").innerHTML =
     (message ? `<div class="cmp-done">${cmpEsc(message)}</div>` : "") +
-    `<div class="cmp-fields">
+    (closed ? "" : `<div>${cmpDueHtml(c)}</div>`) +
+    `<div class="cmp-text" dir="auto">${cmpEsc(c.text)}</div>
+    <div class="cmp-action">${cmpActionsHtml(c, "detail", res)}</div>
+    <div class="cmp-fields">
       ${row("Tower", c.tower)}${row("Unit", c.unit)}${row("Contract", c.contract)}
       ${row("Caller", cmpCaller(c))}${row("Phone", c.phone)}
       ${row(c.old ? "Original date" : "Submitted", c.old ? cmpStamp(c.createdAt) : `${notesNiceStamp(c.createdAt)} by ${c.createdByName}`)}${row("Added to the tracker", c.old ? `${notesNiceStamp(c.enteredAt)} by ${c.createdByName}` : "")}${row("Assigned to", c.assignedTo.join(", "))}
       ${row("Escalated", c.escalatedAt ? `${notesNiceStamp(c.escalatedAt)} by ${c.escalatedBy}: ${c.escalateReason}` : "")}
       ${row("Follow up", closed ? "" : c.followUp)}
     </div>
-    <div class="cmp-text" dir="auto">${cmpEsc(c.text)}</div>
     ${closed ? `<div class="cmp-done" dir="auto"><b>Closed${c.closedBy ? ` by ${cmpEsc(c.closedBy)}` : ""}, ${cmpEsc(cmpStamp(c.closedAt))}</b>\n${cmpEsc(c.resolution)}</div>` : ""}
     ${cmpFilesHtml(c.attachments)}
-    <div class="cmp-action">
-      <label for="cmpActionText">Write a note${res.canManage ? `, what you are following up on${cmpEscalateTo.length ? "," : ", or"} how it was resolved` : ""}${cmpEscalateTo.length ? ", or why you are escalating" : ""}</label>
-      <textarea id="cmpActionText" class="combo-input notes-textarea notes-textarea-sm" maxlength="2000" dir="auto"></textarea>
-      <input type="file" id="cmpNoteFiles" multiple style="display: none;" onchange="cmpAddFiles(this, 'note')">
-      <div id="cmpNoteFilesList" class="notes-chips"></div>
-      <div class="cmp-action-buttons">
-        <button type="button" class="notes-btn notes-btn-ghost" onclick="cmpEl('cmpNoteFiles').click()"><i class="fa-solid fa-paperclip"></i> Attach</button>
-        ${buttons.join("")}
-      </div>
-      <div id="cmpActionMsg" class="notes-msg" role="status" style="display: none;"></div>
-    </div>
     <h4>History</h4>
     <ul class="cmp-history">${res.history.slice().reverse().map(h => `<li><b>${cmpEsc(h.kind)}</b> ${h.name ? `${cmpEsc(h.name)}, ` : ""}${cmpEsc(cmpStamp(h.at))}${h.text ? `<div dir="auto">${cmpEsc(h.text)}</div>` : ""}</li>`).join("")}</ul>`;
-  cmpRenderFiles("note");
 }
 
-async function cmpAct(op) {
-  const ref = cmpOpenRef;
-  const text = cmpEl("cmpActionText").value.trim();
-  const say = (t, kind) => {
-    const el = cmpOpenRef === ref ? cmpEl("cmpActionMsg") : null;
-    if (el) { el.textContent = t; el.className = "notes-msg notes-msg-" + kind; el.style.display = "block"; }
-  };
-  const need = { note: "Write the note first", Closed: "Write how the complaint was resolved first", escalate: "Write a short reason first" }[op];
-  if (!text && need && !(op === "note" && cmpFiles.note.length)) { say(need, "error"); cmpEl("cmpActionText").focus(); return; }
-  if (op === "escalate" && !await spcConfirm(`Escalate ${ref}?\nAn email will be sent to ${cmpEscalateTo.join(" and ")} now.`, { okText: "Escalate", danger: true })) return;
-
-  const buttons = document.querySelectorAll("#cmpDetailBody [data-cmp-do]");
-  buttons.forEach(b => { b.disabled = true; });
-  say("Saving...", "info");
-  try {
-    let message = "✅ Saved";
-    // المرفقات الأول: لو العملية نفسها فشلت الملفات تبقى محفوظة في الشكوى
-    const failed = await cmpUpload(ref, "note", t => say(t, "info"));
-    if (failed.length) message += `\n⚠️ Not uploaded: ${failed.join(", ")}`;
-    if (op === "note") { if (text) await cmpPost({ op: "note", ref, text }); }
-    else if (op === "escalate") {
-      const res = await cmpPost({ op: "escalate", ref, text });
-      message = res.emailSent ? "✅ Escalated and the email was sent" : "⚠️ Escalated in the portal, but the email could not be sent";
-    } else {
-      await cmpPost({ op: "status", ref, status: op, text });
-      if (op === "Closed") message = message.replace("✅ Saved", `✅ ${ref} is closed. You can find it any time in the "Closed complaints" tab`);
-    }
-    cmpFetchList().catch(() => {});
-    if (cmpOpenRef === ref) await cmpOpen(ref, message);
-  } catch (err) {
-    say(err.message || String(err), "error");
-    buttons.forEach(b => { b.disabled = false; });
+// second: الزرار التاني في الخانة (Reopen as Under Progress)
+async function cmpAct(second) {
+  const box = cmpBox;
+  if (!box || box.busy) return;
+  const { ref, op, where } = box;
+  const key = ref + "|" + op;
+  const text = (cmpDrafts[key] || "").trim();
+  const c = where === "detail" ? cmpDetail && cmpDetail.complaint
+    : cmpState.complaints.concat(cmpState.recalled, cmpState.results ? cmpState.results.items : []).find(x => x.ref === ref);
+  if (!c) return;
+  const token = cmpToken();
+  if (!text && CMP_OPS[op].need && !(op === "note" && cmpFiles.note.length)) {
+    box.error = CMP_OPS[op].need;
+    cmpDraw(where);
+    if (cmpEl("cmpActionText")) cmpEl("cmpActionText").focus();
+    return;
   }
+  const status = { progress: "Under Progress", close: "Closed", reopen: second ? "Under Progress" : "Open" }[op] ||
+    (op === "note" && text && cmpState.canManage && c.status === "Under Progress" ? "Under Progress" : ""); // تحديث المسؤول = Follow Up
+  const payload = status ? { op: "status", ref, status, from: c.status, text } : { op: { keep: "keepClosed" }[op] || op, ref, text };
+  // نفس الكلام بعد خطأ شبكة = نفس الرقم، فمابيتسجلش مرتين
+  const idKey = JSON.stringify(payload);
+  payload.requestId = cmpRequestIds[idKey] = cmpRequestIds[idKey] || cmpNewId();
+
+  box.busy = true;
+  box.error = "";
+  cmpDraw(where);
+  const say = t => { const el = cmpBox === box && cmpEl("cmpActionMsg"); if (el) el.textContent = t; };
+  let error = "", done = CMP_OPS[op].done || "";
+  try {
+    // المرفقات الأول: لو العملية نفسها فشلت الملفات تبقى محفوظة في الشكوى
+    const failed = await cmpUpload(ref, "note", say);
+    say("Saving...");
+    if (op !== "note" || text) {
+      const res = await cmpPost(payload);
+      if (op === "escalate") done = res.emailSent === false ? "Escalated in the portal, but the email could not be sent" : "Escalated and the email was sent";
+    }
+    if (failed.length) done += `. Not uploaded: ${failed.join(", ")}`;
+    delete cmpRequestIds[idKey];
+    delete cmpDrafts[key];
+  } catch (err) {
+    error = err.message || String(err);
+  }
+  if (token !== cmpToken()) return; // خرج أو يوزر تاني دخل والحفظ شغال
+  box.busy = false;
+  if (!error && cmpBox === box) cmpBox = null;
+  if (!error && where === "detail" && cmpOpenRef === ref) cmpDetail = null; // cmpOpen تحت بيجيب الجديد
+  box.error = error;
+  const fresh = cmpFetchList().catch(() => {});
+  if (error) {
+    cmpDraw(where);
+    if (where === "detail") return; // cmpFetchList بيحدّث التفاصيل لو الشكوى اتغيرت
+    await fresh;
+    if (cmpBox === box && cmpEl("cmpList") && !document.querySelector("#cmpList #cmpActionText")) { cmpBox = null; spcToast(error, "error"); }
+    return;
+  }
+  if (where === "detail" && cmpOpenRef === ref) { await cmpOpen(ref, done); return; }
+  spcToast(`${ref}: ${done}`, "success");
+  await fresh;
+  cmpDraw(where);
 }
 
 // ------------------------------------------------------------
@@ -854,6 +1146,7 @@ function cmpReportWorkbook(ExcelJS, complaints) {
     ["Resolution", 40, c => c.resolution],
     ["Hours to close", 12, c => (c.closedAt ? Math.round((when(c.closedAt) - when(c.createdAt)) / 360000) / 10 : null), "0.0"],
     ["Hours open so far", 12, c => (c.closedAt ? null : Math.round((now - when(c.createdAt)) / 360000) / 10), "0.0"],
+    ["Times called again", 12, c => c.history.filter(h => h.kind === "Customer called again").length, "0"],
     ["Times reopened", 12, c => c.history.filter(h => h.kind.startsWith("Reopened")).length, "0"],
     ["Last updated", 18, c => when(c.updatedAt), TIME],
     ["Files", 32, c => c.attachments.map(a => a.name).join("\n")]
@@ -875,8 +1168,13 @@ document.addEventListener("click", ev => {
   if (!t) return;
   const open = t.closest("[data-cmp-open]");
   if (open) { cmpOpen(open.getAttribute("data-cmp-open")); return; }
-  const act = t.closest("[data-cmp-do]");
-  if (act && !act.disabled) { cmpAct(act.getAttribute("data-cmp-do")); return; }
+  const box = t.closest("[data-cmp-box]");
+  if (box) { cmpOpenBox(box.dataset.ref, box.dataset.cmpBox, box.dataset.where); return; }
+  const save = t.closest("[data-cmp-save]");
+  if (save) { cmpAct(save.dataset.cmpSave === "2"); return; }
+  if (t.closest("[data-cmp-cancel]")) { const where = cmpBox && cmpBox.where; cmpBox = null; cmpFiles.note = []; if (where) cmpDraw(where); return; }
+  const contract = t.closest("[data-cmp-contract]");
+  if (contract) { cmpPickContract(contract.dataset.cmpContract); return; }
   const file = t.closest("[data-cmp-file]");
   if (file) { cmpOpenFile(cmpOpenRef, file.dataset.cmpFile, file.dataset.name, file.dataset.mime, file); return; }
   const rm = t.closest("[data-cmp-file-remove]");
@@ -885,4 +1183,10 @@ document.addEventListener("click", ev => {
     cmpFiles[kind].splice(Number(i), 1);
     cmpRenderFiles(kind);
   }
+});
+
+document.addEventListener("input", ev => {
+  if (ev.target.id !== "cmpActionText" || !cmpBox) return;
+  cmpDrafts[cmpBox.ref + "|" + cmpBox.op] = ev.target.value;
+  if (cmpBox.error) { cmpBox.error = ""; cmpEl("cmpActionMsg").style.display = "none"; }
 });
