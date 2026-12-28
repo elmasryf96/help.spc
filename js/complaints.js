@@ -85,6 +85,8 @@ function cmpFetchList() {
 function cmpAfterChange() {
   const count = cmpEl("cmpCountActive");
   if (count) count.textContent = String(cmpState.complaints.length);
+  const report = cmpEl("cmpReportOpen");
+  if (report) report.style.display = cmpState.canManage ? "" : "none";
   cmpRenderList();
   cmpCheckDuplicate();
   notesUpdateBell();
@@ -107,6 +109,7 @@ function complaintsClearAll() {
   cmpLastSignal = null;
   cmpCloseDetail();
   cmpCloseReminder();
+  cmpCloseReport();
   cmpResetForm();
   cmpAfterChange();
 }
@@ -678,6 +681,121 @@ async function cmpAct(op) {
     say(err.message || String(err), "error");
     buttons.forEach(b => { b.disabled = false; });
   }
+}
+
+// ------------------------------------------------------------
+// 📊 Pull report - ملف Excel فيه كل الشكاوى + شيت Full history (للأدمنز التلاتة، والسيرفر بيتأكد)
+// ------------------------------------------------------------
+function cmpReportMsg(text, kind) {
+  const el = cmpEl("cmpReportMsg");
+  el.textContent = text;
+  el.className = "notes-msg notes-msg-" + kind;
+  el.style.display = text ? "block" : "none";
+}
+
+function cmpOpenReport() {
+  cmpReportMsg("", "info");
+  cmpEl("cmpReportModal").style.display = "flex";
+}
+
+function cmpCloseReport() {
+  const m = cmpEl("cmpReportModal");
+  if (m) m.style.display = "none";
+}
+
+async function cmpPullReport(event) {
+  event.preventDefault();
+  const btn = cmpEl("cmpReportBtn");
+  if (btn.disabled) return;
+  const from = cmpEl("cmpReportFrom").value, to = cmpEl("cmpReportTo").value, status = cmpEl("cmpReportStatus").value;
+  if (from && to && from > to) { cmpReportMsg("The start date is after the end date", "error"); return; }
+  btn.disabled = true;
+  cmpReportMsg("Preparing the report...", "info");
+  try {
+    const res = await cmpGet({ complaints: "report", from, to, status });
+    if (!Array.isArray(res.complaints)) throw new Error("The report is not available on the server yet");
+    if (!res.complaints.length) { cmpReportMsg("No complaints match these dates and status", "error"); return; }
+    const ExcelJS = await ccpLoadExcelJs_();
+    const blob = new Blob([await cmpReportWorkbook(ExcelJS, res.complaints).xlsx.writeBuffer()], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `complaints_${from || to ? `${from || "start"}_to_${to || "today"}` : "all"}${status ? "_" + status.replace(/ /g, "-") : ""}_${new Date(Date.now() + 4 * 3600000).toISOString().slice(0, 10)}.xlsx`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+    cmpReportMsg(`✅ Downloaded, ${res.complaints.length} complaint${res.complaints.length === 1 ? "" : "s"}`, "ok");
+  } catch (err) {
+    cmpReportMsg(err.message || String(err), "error");
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+function cmpReportWorkbook(ExcelJS, complaints) {
+  // توقيت الإمارات زي ما هو في الشيت: ExcelJS بيكتب الـ UTC، فبنعتبر الوقت UTC من غير تحويل
+  const when = v => (v ? new Date(v.replace(" ", "T") + "Z") : null);
+  const now = new Date(Date.now() + 4 * 3600000);
+  const TIME = "dd mmm yyyy hh:mm";
+  const wb = new ExcelJS.Workbook();
+
+  // cols: [العنوان، العرض، القيمة، الفورمات]. النص (تليفون / عقد / يونت) بيتكتب نص فالـ 0 مابيضيعش
+  const addSheet = (name, frozen, cols, items) => {
+    const ws = wb.addWorksheet(name, { views: [{ state: "frozen", xSplit: frozen, ySplit: 1 }] });
+    ws.columns = cols.map(c => ({ width: c[1], style: { numFmt: c[3] || "@", alignment: { vertical: "top", wrapText: true } } }));
+    const head = ws.addRow(cols.map(c => c[0]));
+    head.height = 30;
+    head.eachCell(c => {
+      c.font = { bold: true, color: { argb: "FFFFFFFF" } };
+      c.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF1E293B" } };
+      c.alignment = { vertical: "middle", horizontal: "center", wrapText: true };
+    });
+    items.forEach(item => ws.addRow(cols.map(c => c[2](item))));
+    ws.autoFilter = { from: { row: 1, column: 1 }, to: { row: items.length + 1, column: cols.length } };
+    return ws;
+  };
+
+  // من الـ History: التصعيد بيفضل ظاهر حتى لو الشكوى اتقفلت واتفتحت تاني
+  const escalation = c => c.history.filter(h => h.kind === "Escalated").pop() || { at: "", name: "", text: "" };
+  addSheet("Complaints", 1, [
+    ["Reference", 12, c => c.ref],
+    ["Status", 15, c => c.status],
+    ["Submitted at", 18, c => when(c.createdAt), TIME],
+    ["Submitted by", 20, c => c.createdByName],
+    ["Tower", 26, c => c.tower],
+    ["Unit", 12, c => c.unit],
+    ["Contract", 20, c => c.contract],
+    ["Caller type", 15, c => c.callerType],
+    ["Caller name", 22, c => c.callerName],
+    ["Phone", 17, c => c.phone],
+    ["Complaint", 50, c => c.text],
+    ["Assigned to", 24, c => c.assignedTo.join(", ")],
+    ["Passed 48 hours", 12, c => (c.passed48 ? "Yes" : "No")],
+    ["Escalated", 12, c => (escalation(c).at ? "Yes" : "No")],
+    ["Escalated at", 18, c => when(escalation(c).at), TIME],
+    ["Escalated by", 20, c => escalation(c).name],
+    ["Escalation reason", 32, c => escalation(c).text],
+    ["Follow up", 32, c => c.followUp],
+    ["Closed at", 18, c => when(c.closedAt), TIME],
+    ["Closed by", 20, c => c.closedBy],
+    ["Resolution", 40, c => c.resolution],
+    ["Hours to close", 12, c => (c.closedAt ? Math.round((when(c.closedAt) - when(c.createdAt)) / 360000) / 10 : null), "0.0"],
+    ["Hours open so far", 12, c => (c.closedAt ? null : Math.round((now - when(c.createdAt)) / 360000) / 10), "0.0"],
+    ["Times reopened", 12, c => c.history.filter(h => h.kind.startsWith("Reopened")).length, "0"],
+    ["Last updated", 18, c => when(c.updatedAt), TIME],
+    ["Files", 32, c => c.attachments.map(a => a.name).join("\n")]
+  ], complaints);
+  addSheet("Full history", 1, [
+    ["Reference", 12, h => h.ref],
+    ["Tower", 26, h => h.tower],
+    ["Unit", 12, h => h.unit],
+    ["When", 18, h => when(h.at), TIME],
+    ["By", 22, h => h.name],
+    ["Action", 26, h => h.kind],
+    ["Details", 70, h => h.text]
+  ], complaints.flatMap(c => c.history.map(h => Object.assign({ ref: c.ref, tower: c.tower, unit: c.unit }, h))));
+  return wb;
 }
 
 document.addEventListener("click", ev => {
