@@ -13,9 +13,9 @@
     <meta http-equiv="Pragma" content="no-cache">
     <meta http-equiv="Expires" content="0">
 
-    <link rel="stylesheet" href="./style.css?v=20261130.150659">
+    <link rel="stylesheet" href="./style.css?v=20261228.131024">
     <!-- 🧊 Liquid Glass theme (override layer). لو عايز ترجع الشكل القديم: شيل السطرين اللي تحت (link + script) -->
-    <link rel="stylesheet" href="./glass.css?v=20261130.150659">
+    <link rel="stylesheet" href="./glass.css?v=20261228.131024">
     <script>
         // بيقرر قبل أول رسم لو نقفل البلور (Lite): الاختيار اليدوي "glassMode" أقوى، ولو مفيش بنقرر بالجهاز (ذاكرة <= 4GB أو أنوية <= 2)
         (function () {
@@ -206,6 +206,12 @@
                     <div class="menu-icon"><i class="fa-solid fa-note-sticky"></i></div>
                     <h3>My Notes & Reminders</h3>
                     <div class="btn-primary">Open Notes <i class="fa-solid fa-bell"></i></div>
+                </div>
+
+                <div class="menu-card" onclick="navigateTo('complaints-page')">
+                    <div class="menu-icon"><i class="fa-solid fa-bullhorn"></i></div>
+                    <h3>Complaint Tracker</h3>
+                    <div class="btn-primary">Open Complaints <i class="fa-solid fa-headset"></i></div>
                 </div>
 
                 <div class="menu-card" id="ccPulseMenuCard" onclick="navigateTo('cc-pulse-page')" style="display: none;">
@@ -1799,6 +1805,187 @@
         .notes-toast b { display: block; margin-bottom: 2px; word-break: break-word; }
         .notes-toast-x { margin-left: auto; background: none; border: none; color: #94a3b8; font-size: 16px; cursor: pointer; line-height: 1; }
     </style>
+    <div id="complaints-page" class="page hidden-page">
+        <div class="container">
+            <!-- بيتحط أعلى أي صفحة فرعية عشان يدي زرار رجوع للداشبورد + منيو البروفايل/تسجيل الخروج -->
+<div class="brand-header relative-header">
+    <div class="logo-container" onclick="navigateTo('home-page')" style="cursor: pointer;">
+        <svg class="logo-svg" width="38" height="38" viewBox="0 0 100 120" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <circle cx="35" cy="18" r="5" fill="#E8D567"/>
+            <circle cx="68" cy="18" r="5" fill="#E8D567"/>
+            <circle cx="51.5" cy="7" r="5.5" fill="#E8D567"/>
+            <path d="M51.5 26C42.5 26 35 33.5 35 42.5C35 55 51.5 78 51.5 78C51.5 78 68 55 68 42.5C68 33.5 60.5 26 51.5 26Z" fill="#E8D567"/>
+            <circle cx="51.5" cy="42.5" r="6" fill="#FFFFFF"/>
+            <path d="M47 75L56 75L53.5 115L49.5 115L47 75Z" fill="#E8D567"/>
+        </svg>
+        <div class="logo-text">Smart <span>Collection</span></div>
+    </div>
+
+    <div style="display: flex; align-items: center; gap: 10px;">
+        <!-- 📞 WHO SPOKE TO - آخر 3 مكالمات لرقم موبايل (js/who-spoke.js) -->
+        <button type="button" class="admin-mini-btn" onclick="openWhoSpokeModal()" style="white-space: nowrap;" title="Who spoke to this customer?">
+            <i class="fa-solid fa-phone"></i> Who spoke to
+        </button>
+
+        <button type="button" class="admin-mini-btn" onclick="navigateTo('home-page')" style="white-space: nowrap;">
+            <i class="fa-solid fa-house"></i> Dashboard
+        </button>
+
+        <!-- 📌 PINNED NOTES - لوحة جانبية فيها النوتس المثبتة (js/notes.js) -->
+        <button type="button" class="admin-mini-btn notes-pin-btn" onclick="notesTogglePinnedDrawer(event)" title="Pinned notes" aria-label="Pinned notes">
+            <i class="fa-solid fa-thumbtack"></i>
+        </button>
+
+        <!-- 🔔 NOTES BELL - ريمايندرز جه معادها + نوتس جديدة (js/notes.js) -->
+        <button type="button" class="admin-mini-btn notes-bell-btn" onclick="notesToggleBellPanel(event)" title="Notifications" aria-label="Notifications">
+            <i class="fa-solid fa-bell"></i><span class="notes-bell-badge" style="display: none;">0</span>
+        </button>
+
+        <!-- ☕ MY BREAK - بيفتح بوب أب عالمي، شغال في الخلفية دايمًا -->
+        <button type="button" class="admin-mini-btn" onclick="openBreakQueueModal()" style="white-space: nowrap;">
+            <i class="fa-solid fa-mug-hot"></i> <span class="myBreakNavBtnLabel">My Break</span>
+        </button>
+
+        <!-- 👤 USER PROFILE DROPDOWN WRAPPER -->
+        <div class="user-menu-wrapper">
+            <div class="user-badge-card" onclick="toggleProfileDropdown(event)">
+                <div class="user-avatar-circle user-avatar-text">ST</div>
+                <span class="display-user-fullname" style="font-weight: 800; font-size: 13px; color: var(--dark-navy);">SPC Team</span>
+                <i class="fa-solid fa-chevron-down" style="font-size: 11px; color: #64748b;"></i>
+            </div>
+
+            <!-- 🔽 Dropdown List -->
+            <div class="profile-dropdown-menu" onclick="event.stopPropagation()">
+                <div class="dropdown-user-info">
+                    <div class="dropdown-user-fullname" style="font-weight: 800; font-size: 13.5px; color: var(--dark-navy);">-</div>
+                    <div class="dropdown-user-email" style="font-size: 11px; font-weight: 700; color: #d97706;">-</div>
+                </div>
+                <button class="dropdown-item" onclick="openChangePasswordModal(); hideProfileDropdown();">
+                    <i class="fa-solid fa-key" style="color: #d97706;"></i> Change Password
+                </button>
+                <div class="dropdown-divider"></div>
+                <button class="dropdown-item danger-item" onclick="handleLogout()">
+                    <i class="fa-solid fa-right-from-bracket"></i> Logout
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+
+
+            <div class="system-title">📣 Complaint Tracker</div>
+
+            <div class="roster-tabs-bar notes-tabs-bar">
+                <button type="button" class="tab-btn active" data-cmp-tab="active" onclick="cmpSwitchTab('active')">
+                    <i class="fa-solid fa-folder-open"></i> Open complaints <span class="notes-count" id="cmpCountActive">0</span>
+                </button>
+                <button type="button" class="tab-btn" data-cmp-tab="new" onclick="cmpSwitchTab('new')">
+                    <i class="fa-solid fa-plus"></i> New complaint
+                </button>
+                <button type="button" class="tab-btn cmp-tab-closed" data-cmp-tab="closed" onclick="cmpSwitchTab('closed')">
+                    <i class="fa-solid fa-box-archive"></i> Closed complaints
+                </button>
+            </div>
+
+            <!-- ✍️ شكوى جديدة -->
+            <div class="agent-lookup-card" id="cmpNewCard" style="display: none;">
+                <div class="lookup-header-box"><i class="fa-solid fa-pen-to-square"></i><h3>New complaint</h3></div>
+                <form id="cmpForm" class="cmp-form" oninput="cmpFormMsg('')" onsubmit="cmpSubmit(event)" novalidate>
+                    <div class="form-group">
+                        <label for="cmpTower">Tower *</label>
+                        <select id="cmpTower" class="combo-input" onchange="cmpTowerChanged()"><option value="">-- Select tower --</option></select>
+                    </div>
+                    <div class="form-group">
+                        <label for="cmpUnit">Unit * <small>(choose or type it)</small></label>
+                        <select id="cmpUnit" class="combo-input" onchange="cmpUnitChanged()"><option value=""></option></select>
+                    </div>
+                    <div class="form-group">
+                        <label for="cmpCallerType">Caller is *</label>
+                        <select id="cmpCallerType" class="combo-input" onchange="cmpCallerTypeChanged()">
+                            <option value="">-- Select --</option>
+                            <option>Owner</option>
+                            <option>Tenant</option>
+                            <option>Not registered</option>
+                        </select>
+                    </div>
+                    <div class="form-group">
+                        <label for="cmpContract">Contract <small>(optional)</small></label>
+                        <select id="cmpContract" class="combo-input" onchange="cmpContractChanged()"><option value="">-- Select tower first --</option></select>
+                    </div>
+                    <div class="form-group">
+                        <label for="cmpCallerName">Caller name *</label>
+                        <input type="text" id="cmpCallerName" class="combo-input" maxlength="150" autocomplete="off">
+                    </div>
+                    <div class="form-group">
+                        <label for="cmpPhone">Caller phone *</label>
+                        <input type="tel" id="cmpPhone" class="combo-input" maxlength="40" autocomplete="off" placeholder="e.g. 0501234567">
+                    </div>
+                    <div id="cmpDuplicate" class="cmp-warning cmp-wide" style="display: none;"></div>
+                    <div class="form-group cmp-wide">
+                        <label for="cmpText">Complaint *</label>
+                        <textarea id="cmpText" class="combo-input notes-textarea" rows="6" maxlength="5000" dir="auto" placeholder="What exactly is the customer complaining about?"></textarea>
+                    </div>
+                    <div class="form-group cmp-wide">
+                        <label for="cmpFiles">Attachments <small>(optional, up to 10 MB each)</small></label>
+                        <input type="file" id="cmpFiles" multiple style="display: none;" onchange="cmpAddFiles(this, 'new')">
+                        <button type="button" class="notes-btn notes-btn-ghost notes-btn-sm" onclick="document.getElementById('cmpFiles').click()"><i class="fa-solid fa-paperclip"></i> Attach files</button>
+                        <div id="cmpFilesList" class="notes-chips"></div>
+                    </div>
+                    <div class="cmp-wide">
+                        <button type="submit" id="cmpSubmitBtn" class="notes-btn notes-btn-primary"><i class="fa-solid fa-paper-plane"></i> Submit</button>
+                        <div id="cmpFormMsg" class="notes-msg" role="status" style="display: none;"></div>
+                    </div>
+                </form>
+            </div>
+
+            <!-- 🔎 البحث + القايمة -->
+            <div id="cmpListCard">
+                <form class="agent-lookup-card cmp-search" onsubmit="cmpSearch(event)">
+                    <div class="form-group">
+                        <label for="cmpSearchQ">Complaint number, contract or phone</label>
+                        <input type="text" id="cmpSearchQ" class="combo-input" placeholder="e.g. SPC-1001" autocomplete="off">
+                    </div>
+                    <div class="form-group">
+                        <label for="cmpSearchTower">Tower</label>
+                        <select id="cmpSearchTower" class="combo-input"><option value="">-- Any tower --</option></select>
+                    </div>
+                    <div class="form-group">
+                        <label for="cmpSearchUnit">Unit</label>
+                        <input type="text" id="cmpSearchUnit" class="combo-input" autocomplete="off" placeholder="e.g. 705">
+                    </div>
+                    <div class="cmp-search-actions">
+                        <button type="submit" class="notes-btn notes-btn-primary"><i class="fa-solid fa-magnifying-glass"></i> Search</button>
+                        <button type="button" class="notes-btn notes-btn-ghost" onclick="cmpClearSearch()">Clear</button>
+                    </div>
+                </form>
+                <div id="cmpList" class="cmp-list"></div>
+            </div>
+
+            <div id="complaints-banner-container"></div>
+        </div>
+    </div>
+
+    <!-- 📄 تفاصيل الشكوى -->
+    <div id="cmpDetailModal" class="modal-overlay" style="display: none;">
+        <div class="modal-content cmp-modal" role="dialog" aria-modal="true" aria-labelledby="cmpDetailTitle">
+            <div class="modal-header">
+                <h3 id="cmpDetailTitle"></h3>
+                <button type="button" class="notes-btn notes-btn-ghost notes-btn-sm" onclick="cmpCloseDetail()" aria-label="Close"><i class="fa-solid fa-xmark"></i></button>
+            </div>
+            <div id="cmpDetailBody" class="cmp-modal-body"></div>
+        </div>
+    </div>
+
+    <!-- 🔔 تذكير بالشكاوى اللي لسه مفتوحة - بيظهر كل ما البورتال يتفتح -->
+    <div id="cmpReminderModal" class="modal-overlay" style="display: none;">
+        <div class="modal-content cmp-modal cmp-modal-small" role="dialog" aria-modal="true" aria-labelledby="cmpReminderTitle">
+            <div class="modal-header">
+                <h3 id="cmpReminderTitle"></h3>
+                <button type="button" class="notes-btn notes-btn-ghost notes-btn-sm" onclick="cmpCloseReminder()" aria-label="Close"><i class="fa-solid fa-xmark"></i></button>
+            </div>
+            <div id="cmpReminderBody" class="cmp-modal-body cmp-list"></div>
+        </div>
+    </div>
 <!-- Leave / Sick Leave / Compensation + عدادات الإجازات - منطقها كله في js/leave.js و Leave.gs (Apps Script) -->
 <!-- اتنقلت من تاب Leave في الروستر عشان تبقى صفحة لوحدها هتتربط بالمرتبات بعدين -->
     <div id="hr-page" class="page hidden-page">
@@ -2379,24 +2566,25 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.14.0/html2pdf.bundle.min.js"></script>
 
     <!-- 📜 Main Application Script -->
-    <script src="js/core.js?v=20261130.150659"></script>
-    <script src="js/auth.js?v=20261130.150659"></script>
-    <script src="js/noc.js?v=20261130.150659"></script>
-    <script src="js/break-queue.js?v=20261130.150659"></script>
-    <script src="js/navigation.js?v=20261130.150659"></script>
-    <script src="js/unit-mapping.js?v=20261130.150659"></script>
-    <script src="js/calculator.js?v=20261130.150659"></script>
-    <script src="js/towers.js?v=20261130.150659"></script>
-    <script src="js/tech-schedule.js?v=20261130.150659"></script>
-    <script src="js/leave.js?v=20261130.150659"></script>
-    <script src="js/hr-hours.js?v=20261130.150659"></script>
-    <script src="js/payroll.js?v=20261130.150659"></script>
-    <script src="js/who-spoke.js?v=20261130.150659"></script>
-    <script src="js/roster.js?v=20261130.150659"></script>
-    <script src="js/admin.js?v=20261130.150659"></script>
-    <script src="js/notes.js?v=20261130.150659"></script>
-    <script src="js/cc-pulse.js?v=20261130.150659"></script>
-    <script src="js/glass.js?v=20261130.150659"></script>
-    <script src="js/init.js?v=20261130.150659"></script>
+    <script src="js/core.js?v=20261228.131024"></script>
+    <script src="js/auth.js?v=20261228.131024"></script>
+    <script src="js/noc.js?v=20261228.131024"></script>
+    <script src="js/break-queue.js?v=20261228.131024"></script>
+    <script src="js/navigation.js?v=20261228.131024"></script>
+    <script src="js/unit-mapping.js?v=20261228.131024"></script>
+    <script src="js/calculator.js?v=20261228.131024"></script>
+    <script src="js/towers.js?v=20261228.131024"></script>
+    <script src="js/tech-schedule.js?v=20261228.131024"></script>
+    <script src="js/leave.js?v=20261228.131024"></script>
+    <script src="js/hr-hours.js?v=20261228.131024"></script>
+    <script src="js/payroll.js?v=20261228.131024"></script>
+    <script src="js/who-spoke.js?v=20261228.131024"></script>
+    <script src="js/roster.js?v=20261228.131024"></script>
+    <script src="js/admin.js?v=20261228.131024"></script>
+    <script src="js/notes.js?v=20261228.131024"></script>
+    <script src="js/complaints.js?v=20261228.131024"></script>
+    <script src="js/cc-pulse.js?v=20261228.131024"></script>
+    <script src="js/glass.js?v=20261228.131024"></script>
+    <script src="js/init.js?v=20261228.131024"></script>
 </body>
 </html>

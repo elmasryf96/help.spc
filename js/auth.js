@@ -276,6 +276,9 @@ async function checkForceLogoutSignal() {
     // 🌴 الإجازات + تعديلات الروستر من الأدمن - js/leave.js
     if (typeof leaveOnServerSignal === "function") leaveOnServerSignal(data.leaveChangedAt, data.rosterChangedAt);
 
+    // 📣 الشكاوى - بتستخدم نفس إشارة الإجازات - js/complaints.js
+    if (typeof complaintsOnServerSignal === "function") complaintsOnServerSignal(data.leaveChangedAt);
+
     const serverTimestamp = String(data.forceLogoutAt || "0");
     const seenTimestamp = localStorage.getItem(FORCE_LOGOUT_SEEN_KEY);
 

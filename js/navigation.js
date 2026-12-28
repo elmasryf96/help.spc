@@ -40,6 +40,7 @@ function navigateTo(pageId) {
       'tech-page': { id: 'tech-banner-container', feedback: false },
       'roster-page': { id: 'roster-banner-container', feedback: false },
       'notes-page': { id: 'notes-banner-container', feedback: false },
+      'complaints-page': { id: 'complaints-banner-container', feedback: false },
       'hr-page': { id: 'hr-banner-container', feedback: false },
       'admin-page': { id: 'admin-banner-container', feedback: false }
     };
@@ -75,6 +76,8 @@ function navigateTo(pageId) {
       initCcPulsePage();
     } else if (pageId === 'notes-page') {
       initNotesPage();
+    } else if (pageId === 'complaints-page') {
+      initComplaintsPage();
     } else if (pageId === 'hr-page') {
       // 🧑‍💼 HR & Payroll: Leave / Sick Leave / Compensation + العدادات (js/leave.js)
       initHrPage();
@@ -99,6 +102,7 @@ const SPC_QS_PAGES = [
   { id: "roster-page", label: "Monthly Duty Roster", icon: "fa-calendar-days", keys: "shifts swap" },
   { id: "hr-page", label: "HR & Payroll", icon: "fa-user-tie", keys: "leave sick salary compensation payroll" },
   { id: "notes-page", label: "My Notes & Reminders", icon: "fa-note-sticky", keys: "notes reminders" },
+  { id: "complaints-page", label: "Complaint Tracker", icon: "fa-bullhorn", keys: "complaints customer spc escalate" },
   { id: "cc-pulse-page", label: "CC Pulse", icon: "fa-wave-square", keys: "agents calls adherence report", admin: true },
   { id: "admin-page", label: "Admin Panel", icon: "fa-user-shield", admin: true }
 ];
