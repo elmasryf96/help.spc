@@ -247,6 +247,7 @@ function handleLogout() {
   clearMappingSearch();
   if (typeof stopBreakQueuePolling === "function") stopBreakQueuePolling();
   if (typeof notesClearAll === "function") notesClearAll(); // 📝 خروج يدوي = نمسح النوتس ونوقف أي منبّه
+  if (typeof complaintsClearAll === "function") complaintsClearAll(); // 📣 نقفل أي شكوى أو مرفق مفتوح
   navigateTo('login-page');
 }
 
