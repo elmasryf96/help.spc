@@ -16,6 +16,9 @@ let cmpTowerSeq = 0;
 let cmpFiles = { new: [], note: [] };
 let cmpPendingRequest = { key: "", id: "" };
 let cmpOpenRef = "";
+let cmpEscalateTo = [];         // إيميل التصعيد هيروح لمين لو اليوزر ده داس (فاضية = الزرار مش بيظهر)
+let cmpFileSeq = 0;
+let cmpFileUrl = "";
 
 function cmpEmptyState_() {
   return { complaints: [], closedMine: [], canManage: false, loaded: false, owner: "", tab: "active", results: null, maxFileBytes: 10 * 1024 * 1024, maxFiles: 15 };
@@ -75,6 +78,7 @@ function cmpFetchList() {
     if (before) cmpAnnounce(before, after);
     cmpShowReminder();
     cmpAfterChange();
+    cmpRefreshResults();
   });
 }
 
@@ -174,6 +178,7 @@ function cmpToast(head, text, ref) {
 function cmpShowReminder() {
   if (cmpReminderToken === cmpToken()) return;
   cmpReminderToken = cmpToken();
+  if (cmpOpenRef) return; // فاتح شكوى بالفعل - مانغطيش عليها
   const items = cmpState.complaints.filter(c => c.notify);
   if (!items.length) return;
   cmpEl("cmpReminderTitle").textContent = `🔔 ${items.length} complaint${items.length === 1 ? " is" : "s are"} still open`;
@@ -199,7 +204,7 @@ function initComplaintsPage() {
 
 function cmpSwitchTab(tab) {
   cmpState.tab = tab;
-  cmpState.results = null;
+  cmpResetSearch();
   document.querySelectorAll("[data-cmp-tab]").forEach(b => b.classList.toggle("active", b.getAttribute("data-cmp-tab") === tab));
   cmpEl("cmpNewCard").style.display = tab === "new" ? "block" : "none";
   cmpEl("cmpListCard").style.display = tab === "new" ? "none" : "block";
@@ -218,6 +223,7 @@ function cmpCardHtml(c) {
     <span class="cmp-card-place">${cmpEsc(c.tower)} / ${cmpEsc(c.unit)}</span>
     <span class="cmp-card-text" dir="auto">${cmpEsc(c.text)}</span>
     <span class="cmp-card-meta">${cmpEsc(c.callerName)} (${cmpEsc(c.callerType)}), by ${cmpEsc(c.createdByName)}</span>
+    <span class="cmp-card-foot">${c.attachments.length ? `<span><i class="fa-solid fa-paperclip"></i> ${c.attachments.length} file${c.attachments.length === 1 ? "" : "s"}</span>` : ""}<span class="cmp-card-view"><i class="fa-solid fa-eye"></i> View</span></span>
   </button>`;
 }
 
@@ -228,46 +234,63 @@ function cmpRenderList() {
   if (cmpState.results) {
     const { items, total } = cmpState.results;
     box.innerHTML = items.length
-      ? items.map(cmpCardHtml).join("") + (total > items.length ? `<div class="notes-empty">Showing the newest ${items.length} of ${total}. Add more details to narrow it down.</div>` : "")
-      : `<div class="notes-empty">No ${closed ? "closed" : "open"} complaints match.${closed ? "" : ` <button type="button" class="notes-btn notes-btn-ghost notes-btn-sm" onclick="cmpSearchClosed()">Search closed complaints</button>`}</div>`;
+      ? items.map(cmpCardHtml).join("") + (total > items.length ? `<div class="notes-empty">Showing ${items.length} of ${total} <button type="button" class="notes-btn notes-btn-ghost notes-btn-sm" onclick="cmpLoadMore(this)">Load more</button></div>` : "")
+      : `<div class="notes-empty">No ${closed ? "closed " : ""}complaints found</div>`;
     return;
   }
-  if (closed) box.innerHTML = `<div class="notes-empty">Closed complaints are hidden. Search above to find one.</div>`;
+  if (closed) { if (cmpToken()) cmpSearch(); else box.innerHTML = ""; }
   else if (!cmpState.loaded) box.innerHTML = spcSkeleton(4);
   else box.innerHTML = cmpState.complaints.length ? cmpState.complaints.map(cmpCardHtml).join("") : `<div class="notes-empty">No open complaints 🎉</div>`;
 }
 
+// تاب Open: البحث في كل الشكاوى (المقفولة بتظهر تحت وعليها Closed). تاب Closed: المقفولة بس، ومن غير بحث = كلها
 function cmpSearch(event) {
   if (event) event.preventDefault();
   const params = {
-    complaints: "search", scope: cmpState.tab === "closed" ? "closed" : "active",
+    complaints: "search", scope: cmpState.tab === "closed" ? "closed" : "all",
     q: cmpEl("cmpSearchQ").value.trim(), tower: cmpEl("cmpSearchTower").value, unit: cmpEl("cmpSearchUnit").value.trim()
   };
-  if (!params.q && !params.tower && !params.unit) { spcToast("Type a complaint number, contract or phone, or choose the tower and unit", "warning"); return; }
+  if (params.scope === "all" && !params.q && !params.tower && !params.unit) { spcToast("Type a complaint number, contract or phone, or choose the tower and unit", "warning"); return; }
+  cmpEl("cmpList").innerHTML = spcSkeleton(3);
+  cmpRunSearch(params, []);
+}
+
+function cmpRunSearch(params, items) {
   const tab = cmpState.tab;
   const seq = cmpSearch.seq = (cmpSearch.seq || 0) + 1;
-  cmpEl("cmpList").innerHTML = spcSkeleton(3);
-  cmpGet(params).then(res => {
-    if (seq !== cmpSearch.seq || tab !== cmpState.tab) return;
-    cmpState.results = { items: res.results || [], total: res.total || 0 };
+  const current = () => seq === cmpSearch.seq && tab === cmpState.tab;
+  return cmpGet(Object.assign({}, params, { offset: items.length })).then(res => {
+    if (!current()) return;
+    cmpState.results = { params, items: items.concat(res.results || []), total: res.total || 0 };
     cmpRenderList();
   }).catch(err => {
-    if (seq !== cmpSearch.seq || tab !== cmpState.tab) return;
-    cmpEl("cmpList").innerHTML = `<div class="notes-empty">${cmpEsc(err.message)}</div>`;
+    if (!current()) return;
+    if (items.length) { spcToast(err.message, "error"); cmpRenderList(); }
+    else cmpEl("cmpList").innerHTML = `<div class="notes-empty">${cmpEsc(err.message)}</div>`;
   });
 }
 
-function cmpSearchClosed() {
-  cmpSwitchTab("closed");
-  cmpSearch();
+function cmpLoadMore(btn) {
+  btn.disabled = true;
+  btn.textContent = "Loading...";
+  cmpRunSearch(cmpState.results.params, cmpState.results.items);
 }
 
-function cmpClearSearch() {
+// بعد أي تغيير على السيرفر: نفس البحث (أو قايمة المقفولة) من الأول، إلا لو اليوزر نزل لصفحة تانية بـ Load more
+function cmpRefreshResults() {
+  if (cmpState.results && cmpState.results.items.length <= 50) cmpRunSearch(cmpState.results.params, []);
+}
+
+function cmpResetSearch() {
   cmpSearch.seq = (cmpSearch.seq || 0) + 1;
   cmpEl("cmpSearchQ").value = "";
   cmpEl("cmpSearchUnit").value = "";
   $("#cmpSearchTower").val("").trigger("change.select2");
   cmpState.results = null;
+}
+
+function cmpClearSearch() {
+  cmpResetSearch();
   cmpRenderList();
 }
 
@@ -487,22 +510,67 @@ async function cmpUpload(ref, kind, progress) {
   return failed;
 }
 
+// صور و PDF و Text بيتفتحوا جوه الصفحة، والباقي (Excel / Word ...) بيتحمّل
+function cmpCanPreview(mime) { return /^(image\/(?!svg)|application\/pdf|text\/plain)/.test(mime || ""); }
+
+function cmpFilesHtml(files) {
+  if (!files.length) return "";
+  return `<h4>Attachments (${files.length})</h4><ul class="cmp-files">${files.map(a => {
+    const view = cmpCanPreview(a.mime);
+    return `<li><i class="fa-solid fa-paperclip"></i><span class="cmp-file-name" dir="auto">${cmpEsc(a.name)} <small>${notesFmtSize(a.size)}, by ${cmpEsc(a.byName)}</small></span>
+      <button type="button" class="notes-btn notes-btn-primary notes-btn-sm" data-cmp-file="${cmpEsc(a.fileId)}" data-name="${cmpEsc(a.name)}" data-mime="${cmpEsc(a.mime)}"><i class="fa-solid ${view ? "fa-eye" : "fa-download"}"></i> ${view ? "View" : "Download"}</button></li>`;
+  }).join("")}</ul>`;
+}
+
 async function cmpOpenFile(ref, fileId, name, mime, btn) {
-  const win = /^(image\/(?!svg)|application\/pdf)/.test(mime) ? window.open("", "_blank") : null;
+  const view = cmpCanPreview(mime);
+  const label = btn.innerHTML;
+  const seq = ++cmpFileSeq;
   btn.disabled = true;
+  btn.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> Loading...`;
   try {
     const res = await cmpGet({ complaints: "file", ref, fileId });
-    const bytes = Uint8Array.from(atob(res.dataB64), ch => ch.charCodeAt(0));
-    const url = URL.createObjectURL(new Blob([bytes], { type: win ? mime : "application/octet-stream" }));
-    if (win) win.location.href = url;
-    else { const a = document.createElement("a"); a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove(); }
+    if (seq !== cmpFileSeq || cmpOpenRef !== ref) return; // قفل الشكوى أو فتح ملف تاني
+    const blob = new Blob([Uint8Array.from(atob(res.dataB64), ch => ch.charCodeAt(0))], { type: view ? mime : "application/octet-stream" });
+    if (view) { await cmpShowFile(blob, name, mime); return; }
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 120000);
   } catch (err) {
-    if (win) win.close();
     spcToast(err.message || String(err), "error");
   } finally {
     btn.disabled = false;
+    btn.innerHTML = label;
   }
+}
+
+async function cmpShowFile(blob, name, mime) {
+  cmpCloseFile();
+  cmpFileUrl = URL.createObjectURL(blob);
+  const body = cmpEl("cmpFileBody");
+  const el = document.createElement(mime.startsWith("image/") ? "img" : mime.startsWith("text/") ? "pre" : "iframe");
+  if (el.tagName === "PRE") el.textContent = await blob.text();
+  else el.src = cmpFileUrl;
+  if (el.tagName === "IMG") el.alt = name;
+  if (el.tagName === "IFRAME") el.title = name;
+  body.replaceChildren(el);
+  cmpEl("cmpFileTitle").textContent = name;
+  cmpEl("cmpFileTab").href = cmpFileUrl;
+  cmpEl("cmpFileDownload").href = cmpFileUrl;
+  cmpEl("cmpFileDownload").download = name;
+  cmpEl("cmpFileModal").style.display = "flex";
+}
+
+function cmpCloseFile() {
+  const m = cmpEl("cmpFileModal");
+  if (m) { m.style.display = "none"; cmpEl("cmpFileBody").replaceChildren(); }
+  if (cmpFileUrl) URL.revokeObjectURL(cmpFileUrl);
+  cmpFileUrl = "";
 }
 
 // ------------------------------------------------------------
@@ -528,6 +596,7 @@ async function cmpOpen(ref, message) {
 
 function cmpCloseDetail() {
   cmpOpenRef = "";
+  cmpCloseFile();
   const m = cmpEl("cmpDetailModal");
   if (m) m.style.display = "none";
 }
@@ -539,10 +608,13 @@ function cmpRenderDetail(res, message) {
   const btn = (op, cls, icon, label) => `<button type="button" class="notes-btn ${cls}" data-cmp-do="${op}"><i class="fa-solid ${icon}"></i> ${label}</button>`;
   const buttons = [btn("note", "notes-btn-ghost", "fa-comment", "Add note")];
   if (res.canManage) {
+    if (closed) buttons.push(btn("Open", "notes-btn-ghost", "fa-rotate-left", "Reopen as Open"));
     buttons.push(btn("Under Progress", "notes-btn-primary", "fa-spinner", closed ? "Reopen as Under Progress" : c.status === "Open" ? "Set Under Progress" : "Update follow up"));
     if (!closed) buttons.push(btn("Closed", "notes-btn-ok", "fa-check", "Close complaint"));
   }
-  if (!closed && !c.escalatedAt) buttons.push(btn("escalate", "cmp-btn-escalate", "fa-triangle-exclamation", "Escalate"));
+  // السيرفر بيحدد: الإيجنت -> عبد الرحمن وندى، عبد الرحمن -> ندى بس، ندى وفارس -> مفيش زرار
+  cmpEscalateTo = res.escalateTo || [];
+  if (cmpEscalateTo.length) buttons.push(btn("escalate", "cmp-btn-escalate", "fa-triangle-exclamation", cmpEscalateTo.length === 1 ? `Escalate to ${cmpEsc(cmpEscalateTo[0])}` : "Escalate"));
 
   cmpEl("cmpDetailTitle").innerHTML = `${cmpEsc(c.ref)} ${cmpChipsHtml(c)}`;
   cmpEl("cmpDetailBody").innerHTML =
@@ -556,9 +628,9 @@ function cmpRenderDetail(res, message) {
     </div>
     <div class="cmp-text" dir="auto">${cmpEsc(c.text)}</div>
     ${closed ? `<div class="cmp-done" dir="auto"><b>Closed by ${cmpEsc(c.closedBy)}, ${cmpEsc(notesNiceStamp(c.closedAt))}</b>\n${cmpEsc(c.resolution)}</div>` : ""}
-    ${c.attachments.length ? `<div class="notes-chips">${c.attachments.map(a => `<button type="button" class="notes-file-open" data-cmp-file="${cmpEsc(a.fileId)}" data-name="${cmpEsc(a.name)}" data-mime="${cmpEsc(a.mime)}"><i class="fa-solid fa-paperclip"></i> ${cmpEsc(a.name)}</button>`).join("")}</div>` : ""}
+    ${cmpFilesHtml(c.attachments)}
     <div class="cmp-action">
-      <label for="cmpActionText">Write a note, what you are following up on, how it was resolved, or why you are escalating</label>
+      <label for="cmpActionText">Write a note${res.canManage ? `, what you are following up on${cmpEscalateTo.length ? "," : ", or"} how it was resolved` : ""}${cmpEscalateTo.length ? ", or why you are escalating" : ""}</label>
       <textarea id="cmpActionText" class="combo-input notes-textarea notes-textarea-sm" maxlength="2000" dir="auto"></textarea>
       <input type="file" id="cmpNoteFiles" multiple style="display: none;" onchange="cmpAddFiles(this, 'note')">
       <div id="cmpNoteFilesList" class="notes-chips"></div>
@@ -582,7 +654,7 @@ async function cmpAct(op) {
   };
   const need = { note: "Write the note first", Closed: "Write how the complaint was resolved first", escalate: "Write a short reason first" }[op];
   if (!text && need && !(op === "note" && cmpFiles.note.length)) { say(need, "error"); cmpEl("cmpActionText").focus(); return; }
-  if (op === "escalate" && !await spcConfirm(`Escalate ${ref}?\nAn email will be sent to the complaint team now.`, { okText: "Escalate", danger: true })) return;
+  if (op === "escalate" && !await spcConfirm(`Escalate ${ref}?\nAn email will be sent to ${cmpEscalateTo.join(" and ")} now.`, { okText: "Escalate", danger: true })) return;
 
   const buttons = document.querySelectorAll("#cmpDetailBody [data-cmp-do]");
   buttons.forEach(b => { b.disabled = true; });
@@ -596,9 +668,11 @@ async function cmpAct(op) {
     else if (op === "escalate") {
       const res = await cmpPost({ op: "escalate", ref, text });
       message = res.emailSent ? "✅ Escalated and the email was sent" : "⚠️ Escalated in the portal, but the email could not be sent";
-    } else await cmpPost({ op: "status", ref, status: op, text });
+    } else {
+      await cmpPost({ op: "status", ref, status: op, text });
+      if (op === "Closed") message = message.replace("✅ Saved", `✅ ${ref} is closed. You can find it any time in the "Closed complaints" tab`);
+    }
     cmpFetchList().catch(() => {});
-    if (cmpState.results) { cmpState.results = null; cmpRenderList(); }
     if (cmpOpenRef === ref) await cmpOpen(ref, message);
   } catch (err) {
     say(err.message || String(err), "error");

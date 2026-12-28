@@ -106,6 +106,21 @@
         </div>
     </div>
 
+    <!-- 📎 عرض المرفق -->
+    <div id="cmpFileModal" class="modal-overlay" style="display: none;">
+        <div class="modal-content cmp-modal cmp-modal-file" role="dialog" aria-modal="true" aria-labelledby="cmpFileTitle">
+            <div class="modal-header">
+                <h3 id="cmpFileTitle" dir="auto"></h3>
+                <button type="button" class="notes-btn notes-btn-ghost notes-btn-sm" onclick="cmpCloseFile()" aria-label="Close"><i class="fa-solid fa-xmark"></i></button>
+            </div>
+            <div id="cmpFileBody" class="cmp-file-body"></div>
+            <div class="cmp-file-actions">
+                <a id="cmpFileTab" class="notes-btn notes-btn-ghost notes-btn-sm" target="_blank" rel="noopener"><i class="fa-solid fa-up-right-from-square"></i> Open in new tab</a>
+                <a id="cmpFileDownload" class="notes-btn notes-btn-ghost notes-btn-sm"><i class="fa-solid fa-download"></i> Download</a>
+            </div>
+        </div>
+    </div>
+
     <!-- 🔔 تذكير بالشكاوى اللي لسه مفتوحة - بيظهر كل ما البورتال يتفتح -->
     <div id="cmpReminderModal" class="modal-overlay" style="display: none;">
         <div class="modal-content cmp-modal cmp-modal-small" role="dialog" aria-modal="true" aria-labelledby="cmpReminderTitle">
