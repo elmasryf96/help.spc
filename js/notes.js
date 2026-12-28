@@ -1107,6 +1107,10 @@ function notesBellItems() {
   if (typeof leaveBellItems === "function") {
     try { leaveBellItems().forEach(it => items.push(Object.assign({ kind: "leave" }, it))); } catch (e) { /* مش مهم */ }
   }
+  // 📣 الشكاوى اللي لسه مفتوحة (js/complaints.js)
+  if (typeof complaintsBellItems === "function") {
+    complaintsBellItems().forEach(it => items.push(Object.assign({ kind: "complaint" }, it)));
+  }
   if (!notesState.loaded) return items.sort((a, b) => (a.sort < b.sort ? -1 : 1));
   const seen = notesLoad("seen");
   notesState.notes.forEach(n => {
@@ -1146,9 +1150,10 @@ function notesRenderBellPanel() {
   if (!list) return;
   const items = notesBellItems();
   list.innerHTML = items.length
-    ? items.map(it => it.kind === "leave"
-      ? `<button type="button" class="notes-bell-item${it.overdue ? " overdue" : ""}" data-leave-bell="${notesEsc(it.id)}"><b>${notesEsc(it.title)}</b>${notesEsc(it.text)}</button>`
-      : `<button type="button" class="notes-bell-item${it.overdue ? " overdue" : ""}" data-note-open="${notesEsc(it.id)}"><b>${notesEsc(it.title)}</b>${notesEsc(it.text)}</button>`).join("")
+    ? items.map(it => {
+        const attr = { leave: "data-leave-bell", complaint: "data-cmp-open" }[it.kind] || "data-note-open";
+        return `<button type="button" class="notes-bell-item${it.overdue ? " overdue" : ""}" ${attr}="${notesEsc(it.id)}"><b>${notesEsc(it.title)}</b>${notesEsc(it.text)}</button>`;
+      }).join("")
     : `<div class="notes-empty">You're all caught up 🎉</div>`;
 }
 
