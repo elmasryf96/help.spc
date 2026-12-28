@@ -12,6 +12,9 @@
                 <button type="button" class="tab-btn" data-cmp-tab="new" onclick="cmpSwitchTab('new')">
                     <i class="fa-solid fa-plus"></i> New complaint
                 </button>
+                <button type="button" class="tab-btn" data-cmp-tab="old" onclick="cmpSwitchTab('old')">
+                    <i class="fa-solid fa-clock-rotate-left"></i> Old complaint
+                </button>
                 <button type="button" class="tab-btn cmp-tab-closed" data-cmp-tab="closed" onclick="cmpSwitchTab('closed')">
                     <i class="fa-solid fa-box-archive"></i> Closed complaints
                 </button>
@@ -20,10 +23,23 @@
                 </button>
             </div>
 
-            <!-- ✍️ شكوى جديدة -->
+            <!-- ✍️ شكوى جديدة / قديمة (نفس الفورم، و data-cmp-old بيظهر في تاب Old بس) -->
             <div class="agent-lookup-card" id="cmpNewCard" style="display: none;">
-                <div class="lookup-header-box"><i class="fa-solid fa-pen-to-square"></i><h3>New complaint</h3></div>
+                <div class="lookup-header-box"><i class="fa-solid fa-pen-to-square"></i><h3 id="cmpFormTitle">New complaint</h3></div>
                 <form id="cmpForm" class="cmp-form" oninput="cmpFormMsg('')" onsubmit="cmpSubmit(event)" novalidate>
+                    <p class="cmp-report-hint cmp-wide" data-cmp-old style="display: none;">For complaints that happened before the tracker. Closed ones are saved without notifying anyone.</p>
+                    <div class="form-group" data-cmp-old style="display: none;">
+                        <label for="cmpOldDate">Original complaint date *</label>
+                        <input type="date" id="cmpOldDate" class="combo-input">
+                    </div>
+                    <div class="form-group" data-cmp-old style="display: none;">
+                        <label for="cmpOldStatus">Status *</label>
+                        <select id="cmpOldStatus" class="combo-input" onchange="cmpOldStatusChanged()">
+                            <option value="">-- Select --</option>
+                            <option>Open</option>
+                            <option>Closed</option>
+                        </select>
+                    </div>
                     <div class="form-group">
                         <label for="cmpTower">Tower *</label>
                         <select id="cmpTower" class="combo-input" onchange="cmpTowerChanged()"><option value="">-- Select tower --</option></select>
@@ -46,17 +62,34 @@
                         <select id="cmpContract" class="combo-input" onchange="cmpContractChanged()"><option value="">-- Select tower first --</option></select>
                     </div>
                     <div class="form-group">
-                        <label for="cmpCallerName">Caller name *</label>
+                        <label for="cmpCallerName">Caller name <span id="cmpCallerNameMark">*</span></label>
                         <input type="text" id="cmpCallerName" class="combo-input" maxlength="150" autocomplete="off">
                     </div>
                     <div class="form-group">
-                        <label for="cmpPhone">Caller phone *</label>
+                        <label for="cmpPhone">Caller phone <span id="cmpPhoneMark">*</span></label>
                         <input type="tel" id="cmpPhone" class="combo-input" maxlength="40" autocomplete="off" placeholder="e.g. 0501234567">
                     </div>
                     <div id="cmpDuplicate" class="cmp-warning cmp-wide" style="display: none;"></div>
                     <div class="form-group cmp-wide">
                         <label for="cmpText">Complaint *</label>
                         <textarea id="cmpText" class="combo-input notes-textarea" rows="6" maxlength="5000" dir="auto" placeholder="What exactly is the customer complaining about?"></textarea>
+                    </div>
+                    <div class="form-group cmp-wide" data-cmp-old style="display: none;">
+                        <label>History <small>(what happened, one entry per date)</small></label>
+                        <div id="cmpOldHistory" class="cmp-old-history"></div>
+                        <button type="button" class="notes-btn notes-btn-ghost notes-btn-sm" onclick="cmpAddOldHistory()"><i class="fa-solid fa-plus"></i> Add entry</button>
+                    </div>
+                    <div class="form-group" data-cmp-old-closed style="display: none;">
+                        <label for="cmpOldClosedDate">Closing date *</label>
+                        <input type="date" id="cmpOldClosedDate" class="combo-input">
+                    </div>
+                    <div class="form-group" data-cmp-old-closed style="display: none;">
+                        <label for="cmpOldClosedBy">Closed by <small>(optional)</small></label>
+                        <input type="text" id="cmpOldClosedBy" class="combo-input" maxlength="150" autocomplete="off">
+                    </div>
+                    <div class="form-group cmp-wide" data-cmp-old-closed style="display: none;">
+                        <label for="cmpOldResolution">How was it resolved? *</label>
+                        <textarea id="cmpOldResolution" class="combo-input notes-textarea notes-textarea-sm" maxlength="2000" dir="auto"></textarea>
                     </div>
                     <div class="form-group cmp-wide">
                         <label for="cmpFiles">Attachments <small>(optional, up to 10 MB each)</small></label>

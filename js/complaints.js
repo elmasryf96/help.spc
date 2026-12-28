@@ -32,6 +32,14 @@ function cmpEsc(s) { return notesEsc(s); }
 function cmpUser() { return localStorage.getItem("loggedInUser") || ""; }
 function cmpToken() { return localStorage.getItem("sessionToken") || ""; }
 
+// الشكاوى القديمة متسجلة باليوم بس (00:00:00) فمابنعرضش ساعة
+function cmpStamp(at) {
+  const s = String(at || "");
+  return s.endsWith(" 00:00:00") ? notesNiceStamp(s).replace(/, 12:00 AM$/, "") : notesNiceStamp(s);
+}
+
+function cmpCaller(c) { return `${c.callerName || "Name not recorded"} (${c.callerType})`; }
+
 function cmpAge(c) {
   const hours = Math.floor((Date.now() - Date.parse(c.createdAt.replace(" ", "T") + "+04:00")) / 3600000);
   if (hours < 1) return "less than 1 hour";
@@ -209,30 +217,33 @@ function cmpSwitchTab(tab) {
   cmpState.tab = tab;
   cmpResetSearch();
   document.querySelectorAll("[data-cmp-tab]").forEach(b => b.classList.toggle("active", b.getAttribute("data-cmp-tab") === tab));
-  cmpEl("cmpNewCard").style.display = tab === "new" ? "block" : "none";
-  cmpEl("cmpListCard").style.display = tab === "new" ? "none" : "block";
+  const form = tab === "new" || tab === "old";
+  cmpEl("cmpNewCard").style.display = form ? "block" : "none";
+  cmpEl("cmpListCard").style.display = form ? "none" : "block";
+  if (form) cmpSetFormKind(tab === "old");
   cmpRenderList();
 }
 
 function cmpChipsHtml(c) {
   const cls = { "Open": "open", "Under Progress": "progress", "Closed": "closed" }[c.status] || "open";
   return `<span class="cmp-chip cmp-chip-${cls}">${cmpEsc(c.status)}</span>` +
+    (c.old ? `<span class="cmp-chip cmp-chip-old">Old</span>` : "") +
     (c.escalated && c.status !== "Closed" ? `<span class="cmp-chip cmp-chip-escalated">${c.escalatedAt ? "Escalated" : "Over 48 hours"}</span>` : "");
 }
 
 function cmpCardHtml(c) {
   return `<button type="button" class="cmp-card${c.status === "Closed" ? " cmp-card-closed" : c.escalated ? " cmp-card-escalated" : ""}" data-cmp-open="${cmpEsc(c.ref)}">
-    <span class="cmp-card-top"><b>${cmpEsc(c.ref)}</b>${cmpChipsHtml(c)}<span class="cmp-card-when">${cmpEsc(notesNiceStamp(c.createdAt))}</span></span>
+    <span class="cmp-card-top"><b>${cmpEsc(c.ref)}</b>${cmpChipsHtml(c)}<span class="cmp-card-when">${cmpEsc(cmpStamp(c.createdAt))}</span></span>
     <span class="cmp-card-place">${cmpEsc(c.tower)} / ${cmpEsc(c.unit)}</span>
     <span class="cmp-card-text" dir="auto">${cmpEsc(c.text)}</span>
-    <span class="cmp-card-meta">${cmpEsc(c.callerName)} (${cmpEsc(c.callerType)}), by ${cmpEsc(c.createdByName)}</span>
+    <span class="cmp-card-meta">${cmpEsc(cmpCaller(c))}, by ${cmpEsc(c.createdByName)}</span>
     <span class="cmp-card-foot">${c.attachments.length ? `<span><i class="fa-solid fa-paperclip"></i> ${c.attachments.length} file${c.attachments.length === 1 ? "" : "s"}</span>` : ""}<span class="cmp-card-view"><i class="fa-solid fa-eye"></i> View</span></span>
   </button>`;
 }
 
 function cmpRenderList() {
   const box = cmpEl("cmpList");
-  if (!box || cmpState.tab === "new") return;
+  if (!box || cmpState.tab === "new" || cmpState.tab === "old") return;
   const closed = cmpState.tab === "closed";
   if (cmpState.results) {
     const { items, total } = cmpState.results;
@@ -435,6 +446,59 @@ function cmpResetForm() {
   cmpFillContracts();
   cmpFormMsg("");
   cmpCheckDuplicate();
+  cmpEl("cmpOldHistory").replaceChildren();
+  cmpAddOldHistory();
+  cmpOldStatusChanged();
+}
+
+// 🕰️ نفس الفورم للشكوى الجديدة والقديمة - الخانات الزيادة بتظهر في تاب Old بس
+function cmpSetFormKind(old) {
+  document.querySelectorAll("#cmpForm [data-cmp-old]").forEach(el => { el.style.display = old ? "" : "none"; });
+  cmpEl("cmpFormTitle").textContent = old ? "Old complaint" : "New complaint";
+  ["cmpCallerNameMark", "cmpPhoneMark"].forEach(id => { cmpEl(id).textContent = old ? "(if known)" : "*"; });
+  if (!cmpEl("cmpOldHistory").children.length) cmpAddOldHistory();
+  ["cmpOldDate", "cmpOldClosedDate"].forEach(id => { cmpEl(id).max = notesTodayStr(0); });
+  cmpOldStatusChanged();
+  cmpFormMsg("");
+}
+
+function cmpOldStatusChanged() {
+  const show = cmpState.tab === "old" && cmpEl("cmpOldStatus").value === "Closed";
+  document.querySelectorAll("#cmpForm [data-cmp-old-closed]").forEach(el => { el.style.display = show ? "" : "none"; });
+}
+
+function cmpAddOldHistory() {
+  const row = document.createElement("div");
+  row.className = "cmp-old-entry";
+  row.innerHTML = `<input type="date" class="combo-input" data-old="date" aria-label="Date" max="${notesTodayStr(0)}">
+    <input type="text" class="combo-input" data-old="by" maxlength="150" autocomplete="off" placeholder="Handled by (if known)" aria-label="Handled by">
+    <button type="button" class="notes-btn notes-btn-ghost notes-btn-sm" onclick="this.parentElement.remove()" aria-label="Remove entry"><i class="fa-solid fa-xmark"></i></button>
+    <textarea class="combo-input notes-textarea notes-textarea-sm" data-old="text" maxlength="2000" dir="auto" placeholder="What happened?" aria-label="What happened"></textarea>`;
+  cmpEl("cmpOldHistory").appendChild(row);
+}
+
+// بيرجع { data } أو { error }
+function cmpOldFormData() {
+  const status = cmpEl("cmpOldStatus").value, date = cmpEl("cmpOldDate").value, today = notesTodayStr(0);
+  if (!date || !status) return { error: "Please fill in: " + [!date && "Original complaint date", !status && "Status"].filter(Boolean).join(", ") };
+  if (date > today) return { error: "The original complaint date can't be in the future" };
+  const data = { date, status, history: [] };
+  for (const row of cmpEl("cmpOldHistory").children) {
+    const h = {};
+    row.querySelectorAll("[data-old]").forEach(el => { h[el.dataset.old] = el.value.trim(); });
+    if (!h.date && !h.by && !h.text) continue;
+    if (!h.date || !h.text) return { error: "Each history entry needs a date and what happened" };
+    if (h.date < date || h.date > today) return { error: "History dates must be between the complaint date and today" };
+    data.history.push(h);
+  }
+  if (status === "Closed") {
+    data.closedDate = cmpEl("cmpOldClosedDate").value;
+    data.closedBy = cmpEl("cmpOldClosedBy").value.trim();
+    data.resolution = cmpEl("cmpOldResolution").value.trim();
+    if (!data.closedDate || !data.resolution) return { error: "Please fill in the closing date and how it was resolved" };
+    if (data.closedDate < date || data.closedDate > today) return { error: "The closing date must be between the complaint date and today" };
+  }
+  return { data };
 }
 
 async function cmpSubmit(event) {
@@ -446,27 +510,33 @@ async function cmpSubmit(event) {
     contract: cmpEl("cmpContract").value || "", callerName: cmpEl("cmpCallerName").value.trim(),
     phone: cmpEl("cmpPhone").value.trim(), text: cmpEl("cmpText").value.trim()
   };
+  const isOld = cmpState.tab === "old";
   const missing = [["tower", "Tower"], ["unit", "Unit"], ["callerType", "Caller is"], ["callerName", "Caller name"], ["phone", "Caller phone"], ["text", "Complaint"]]
-    .filter(f => !data[f[0]]).map(f => f[1]);
+    .filter(f => !data[f[0]] && !(isOld && (f[0] === "callerName" || f[0] === "phone"))).map(f => f[1]);
   if (missing.length) { cmpFormMsg("Please fill in: " + missing.join(", "), "error"); return; }
-  if (data.phone.replace(/\D/g, "").length < 7) { cmpFormMsg("Please enter a valid phone number", "error"); return; }
+  if ((!isOld || data.phone) && data.phone.replace(/\D/g, "").length < 7) { cmpFormMsg("Please enter a valid phone number", "error"); return; }
+  if (isOld) {
+    const old = cmpOldFormData();
+    if (old.error) { cmpFormMsg(old.error, "error"); return; }
+    Object.assign(data, old.data);
+  }
 
   btn.disabled = true;
   try {
     const dup = cmpDuplicates();
-    if (dup.length && !await spcConfirm(`This unit already has an open complaint (${dup.map(c => c.ref).join(", ")}).\nSubmit a new one anyway?`, { okText: "Submit new" })) return;
+    if (dup.length && data.status !== "Closed" && !await spcConfirm(`This unit already has an open complaint (${dup.map(c => c.ref).join(", ")}).\nSubmit a new one anyway?`, { okText: "Submit new" })) return;
 
     // نفس البيانات بعد خطأ شبكة = نفس الـ requestId، فالسيرفر مايعملش شكوى مكررة
     const key = JSON.stringify(data);
     if (cmpPendingRequest.key !== key) cmpPendingRequest = { key, id: Date.now().toString(36) + Math.random().toString(36).slice(2, 10) };
     cmpFormMsg("Submitting...", "info");
-    const res = await cmpPost(Object.assign({ op: "create", requestId: cmpPendingRequest.id }, data));
+    const res = await cmpPost(Object.assign({ op: isOld ? "createOld" : "create", requestId: cmpPendingRequest.id }, data));
     cmpPendingRequest = { key: "", id: "" };
     const failed = await cmpUpload(res.ref, "new", text => cmpFormMsg(text, "info"));
     cmpResetForm();
     cmpFetchList().catch(() => {});
-    cmpSwitchTab("active");
-    await cmpOpen(res.ref, `✅ Complaint submitted. The reference number is ${res.ref}` + (failed.length ? `\n⚠️ Not uploaded: ${failed.join(", ")}. Add them again below.` : ""));
+    cmpSwitchTab(data.status === "Closed" ? "closed" : "active");
+    await cmpOpen(res.ref, `✅ ${isOld ? "Old complaint saved" : "Complaint submitted"}. The reference number is ${res.ref}` + (failed.length ? `\n⚠️ Not uploaded: ${failed.join(", ")}. Add them again below.` : ""));
   } catch (err) {
     cmpFormMsg(err.message || String(err), "error");
   } finally {
@@ -624,13 +694,13 @@ function cmpRenderDetail(res, message) {
     (message ? `<div class="cmp-done">${cmpEsc(message)}</div>` : "") +
     `<div class="cmp-fields">
       ${row("Tower", c.tower)}${row("Unit", c.unit)}${row("Contract", c.contract)}
-      ${row("Caller", `${c.callerName} (${c.callerType})`)}${row("Phone", c.phone)}
-      ${row("Submitted", `${notesNiceStamp(c.createdAt)} by ${c.createdByName}`)}${row("Assigned to", c.assignedTo.join(", "))}
+      ${row("Caller", cmpCaller(c))}${row("Phone", c.phone)}
+      ${row(c.old ? "Original date" : "Submitted", c.old ? cmpStamp(c.createdAt) : `${notesNiceStamp(c.createdAt)} by ${c.createdByName}`)}${row("Added to the tracker", c.old ? `${notesNiceStamp(c.enteredAt)} by ${c.createdByName}` : "")}${row("Assigned to", c.assignedTo.join(", "))}
       ${row("Escalated", c.escalatedAt ? `${notesNiceStamp(c.escalatedAt)} by ${c.escalatedBy}: ${c.escalateReason}` : "")}
       ${row("Follow up", closed ? "" : c.followUp)}
     </div>
     <div class="cmp-text" dir="auto">${cmpEsc(c.text)}</div>
-    ${closed ? `<div class="cmp-done" dir="auto"><b>Closed by ${cmpEsc(c.closedBy)}, ${cmpEsc(notesNiceStamp(c.closedAt))}</b>\n${cmpEsc(c.resolution)}</div>` : ""}
+    ${closed ? `<div class="cmp-done" dir="auto"><b>Closed${c.closedBy ? ` by ${cmpEsc(c.closedBy)}` : ""}, ${cmpEsc(cmpStamp(c.closedAt))}</b>\n${cmpEsc(c.resolution)}</div>` : ""}
     ${cmpFilesHtml(c.attachments)}
     <div class="cmp-action">
       <label for="cmpActionText">Write a note${res.canManage ? `, what you are following up on${cmpEscalateTo.length ? "," : ", or"} how it was resolved` : ""}${cmpEscalateTo.length ? ", or why you are escalating" : ""}</label>
@@ -644,7 +714,7 @@ function cmpRenderDetail(res, message) {
       <div id="cmpActionMsg" class="notes-msg" role="status" style="display: none;"></div>
     </div>
     <h4>History</h4>
-    <ul class="cmp-history">${res.history.slice().reverse().map(h => `<li><b>${cmpEsc(h.kind)}</b> ${cmpEsc(h.name)}, ${cmpEsc(notesNiceStamp(h.at))}${h.text ? `<div dir="auto">${cmpEsc(h.text)}</div>` : ""}</li>`).join("")}</ul>`;
+    <ul class="cmp-history">${res.history.slice().reverse().map(h => `<li><b>${cmpEsc(h.kind)}</b> ${h.name ? `${cmpEsc(h.name)}, ` : ""}${cmpEsc(cmpStamp(h.at))}${h.text ? `<div dir="auto">${cmpEsc(h.text)}</div>` : ""}</li>`).join("")}</ul>`;
   cmpRenderFiles("note");
 }
 
@@ -763,6 +833,8 @@ function cmpReportWorkbook(ExcelJS, complaints) {
     ["Status", 15, c => c.status],
     ["Submitted at", 18, c => when(c.createdAt), TIME],
     ["Submitted by", 20, c => c.createdByName],
+    ["Old complaint", 12, c => (c.old ? "Yes" : "No")],
+    ["Old: added at", 18, c => when(c.enteredAt), TIME],
     ["Tower", 26, c => c.tower],
     ["Unit", 12, c => c.unit],
     ["Contract", 20, c => c.contract],
