@@ -298,13 +298,13 @@ function cmpSort(items) {
 }
 
 function cmpCardHtml(c, plain) {
-  const last = c.lastUpdate && !c.lastUpdate.startsWith("Submitted by ") && (c.status !== "Closed" || c.recallAt) ? c.lastUpdate : "";
+  const last = c.lastUpdate && !/^(Submitted|Old complaint added) by /.test(c.lastUpdate) && (c.status !== "Closed" || c.recallAt) ? c.lastUpdate : "";
   return `<div class="cmp-card${c.status === "Closed" ? " cmp-card-closed" : c.escalated ? " cmp-card-escalated" : ""}">
     <button type="button" class="cmp-card-main" data-cmp-open="${cmpEsc(c.ref)}">
       <span class="cmp-card-top"><b>${cmpEsc(c.ref)}</b>${cmpChipsHtml(c)}${cmpDueHtml(c)}</span>
       <span class="cmp-card-place">${cmpEsc(c.tower)} / ${cmpEsc(c.unit)}</span>
       <span class="cmp-card-text" dir="auto">${cmpEsc(c.text)}</span>
-      <span class="cmp-card-meta">${cmpEsc([cmpCaller(c), c.phone].filter(Boolean).join(", "))}. Added by ${cmpEsc(c.createdByName)}, ${cmpEsc(cmpStamp(c.createdAt))}${c.status === "Closed" ? `. Closed ${cmpEsc(cmpStamp(c.closedAt))}` : ""}</span>
+      <span class="cmp-card-meta">${cmpEsc([cmpCaller(c), c.phone].filter(Boolean).join(", "))}. ${c.old ? `Original date ${cmpEsc(cmpStamp(c.createdAt))}. ` : ""}Added by ${cmpEsc(c.createdByName)}, ${cmpEsc(cmpStamp(c.old ? c.enteredAt : c.createdAt))}${c.status === "Closed" ? `. Closed ${cmpEsc(cmpStamp(c.closedAt))}` : ""}</span>
       ${last ? `<span class="cmp-card-last"><span dir="auto">${cmpEsc(last)}</span></span>` : ""}
       <span class="cmp-card-foot">${c.attachments.length ? `<span><i class="fa-solid fa-paperclip"></i> ${c.attachments.length} file${c.attachments.length === 1 ? "" : "s"}</span>` : ""}<span class="cmp-card-view"><i class="fa-solid fa-eye"></i> View</span></span>
     </button>
@@ -788,6 +788,16 @@ function cmpOldFormData() {
   return { data };
 }
 
+// قديمة: نفس التاور واليونت ونفس التاريخ الأصلي = غالبًا نفس الإيميل اتسجل قبل كده (حتى لو مقفولة)
+async function cmpSameOld(data) {
+  try {
+    const res = await cmpGet({ complaints: "search", tower: data.tower, unit: data.unit });
+    return (res.results || []).filter(c => c.createdAt.slice(0, 10) === data.date);
+  } catch (err) {
+    return [];
+  }
+}
+
 async function cmpSubmit(event) {
   event.preventDefault();
   const btn = cmpEl("cmpSubmitBtn");
@@ -813,6 +823,13 @@ async function cmpSubmit(event) {
   try {
     const dup = cmpDuplicates();
     if (dup.length && data.status !== "Closed" && !await spcConfirm(`This unit already has an open complaint (${dup.map(c => c.ref).join(", ")}).\nSubmit a new one anyway?`, { okText: "Submit new" })) return;
+    if (isOld) {
+      const late = data.status === "Closed" && data.history.some(h => h.date > data.closedDate);
+      if (late && !await spcConfirm("A history entry is dated after the closing date.\nSave it like this?", { okText: "Save anyway" })) return;
+      cmpFormMsg("Checking if it was already added...", "info");
+      const same = (await cmpSameOld(data)).filter(c => !dup.some(d => d.ref === c.ref) || data.status === "Closed");
+      if (same.length && !await spcConfirm(`This unit already has a complaint with the same date (${same.map(c => `${c.ref}, ${c.status}`).join("; ")}).\nIt may be the same one. Add it anyway?`, { okText: "Add anyway" })) { cmpFormMsg("Not saved, this complaint may already be there", "info"); return; }
+    }
 
     // نفس البيانات بعد خطأ شبكة = نفس الـ requestId، فالسيرفر مايعملش شكوى مكررة
     const key = JSON.stringify(data);
@@ -1084,7 +1101,7 @@ function cmpOpenBox(ref, op, where) {
 }
 
 function cmpKindClass(kind) {
-  const hit = [[/^Submitted/, "submitted"], [/^(Reopened|Open)/, "open"], [/^Under Progress/, "progress"], [/^(Closed|Kept closed)/, "closed"],
+  const hit = [[/^(Submitted|Original complaint|Added as old)/, "submitted"], [/^(Reopened|Open)/, "open"], [/^Under Progress/, "progress"], [/^(Closed|Kept closed)/, "closed"],
     [/^Customer called/, "called"], [/^(Escalated|Auto escalation)/, "escalated"], [/^Attached/, "file"]].find(x => x[0].test(kind));
   return "cmp-k-" + (hit ? hit[1] : "note");
 }
@@ -1112,7 +1129,7 @@ function cmpRenderDetail(res, message) {
   const body = cmpEl("cmpDetailBody");
   const row = (label, value) => value ? `<div class="cmp-field"><span>${label}</span><b dir="auto">${cmpEsc(value)}</b></div>` : "";
   const steps = cmpSteps(res.history);
-  const latest = steps.find(s => !/^(Submitted|Attached|Auto escalation)/.test(s.kind));
+  const latest = steps.find(s => !/^(Submitted|Attached|Auto escalation|Original complaint|Added as old complaint)/.test(s.kind));
   // إعادة الرسم مابتضيعش مكان النزول ولا "More details" المفتوحة
   const oldScroll = body.dataset.ref === c.ref && body.querySelector(".cmp-d-scroll");
   const top = oldScroll ? oldScroll.scrollTop : 0;
@@ -1318,10 +1335,14 @@ function cmpReportWorkbook(ExcelJS, complaints) {
   // توقيت الإمارات زي ما هو في الشيت: ExcelJS بيكتب الـ UTC، فبنعتبر الوقت UTC من غير تحويل
   const when = v => (v ? new Date(v.replace(" ", "T") + "Z") : null);
   const now = new Date(Date.now() + 4 * 3600000);
-  const TIME = "dd mmm yyyy hh:mm";
+  const TIME = "dd mmm yyyy hh:mm", DAY = "dd mmm yyyy";
+  // الشكوى القديمة: أي حاجة قبل وقت إدخالها معروف يومها بس، فمابنكتبش ساعة ولا نحسب ساعات
+  const dayOnly = (c, at) => !!c.old && !!at && at < c.enteredAt;
+  const days = (a, b) => Math.round((Date.parse(b.slice(0, 10)) - Date.parse(a.slice(0, 10))) / 86400000);
+  const today = now.toISOString();
   const wb = new ExcelJS.Workbook();
 
-  // cols: [العنوان، العرض، القيمة، الفورمات]. النص (تليفون / عقد / يونت) بيتكتب نص فالـ 0 مابيضيعش
+  // cols: [العنوان، العرض، القيمة، الفورمات، (اختياري) امتى التاريخ يبقى يوم من غير ساعة]. النص (تليفون / عقد / يونت) بيتكتب نص فالـ 0 مابيضيعش
   const addSheet = (name, frozen, cols, items) => {
     const ws = wb.addWorksheet(name, { views: [{ state: "frozen", xSplit: frozen, ySplit: 1 }] });
     ws.columns = cols.map(c => ({ width: c[1], style: { numFmt: c[3] || "@", alignment: { vertical: "top", wrapText: true } } }));
@@ -1332,7 +1353,10 @@ function cmpReportWorkbook(ExcelJS, complaints) {
       c.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF1E293B" } };
       c.alignment = { vertical: "middle", horizontal: "center", wrapText: true };
     });
-    items.forEach(item => ws.addRow(cols.map(c => c[2](item))));
+    items.forEach(item => {
+      const line = ws.addRow(cols.map(c => c[2](item)));
+      cols.forEach((c, i) => { if (c[4] && c[4](item)) line.getCell(i + 1).numFmt = DAY; });
+    });
     ws.autoFilter = { from: { row: 1, column: 1 }, to: { row: items.length + 1, column: cols.length } };
     return ws;
   };
@@ -1342,10 +1366,11 @@ function cmpReportWorkbook(ExcelJS, complaints) {
   addSheet("Complaints", 1, [
     ["Reference", 12, c => c.ref],
     ["Status", 15, c => c.status],
-    ["Submitted at", 18, c => when(c.createdAt), TIME],
-    ["Submitted by", 20, c => c.createdByName],
+    ["Submitted at", 18, c => when(c.createdAt), TIME, c => c.old],
+    ["Submitted by", 20, c => (c.old ? "" : c.createdByName)],
     ["Old complaint", 12, c => (c.old ? "Yes" : "No")],
     ["Old: added at", 18, c => when(c.enteredAt), TIME],
+    ["Old: added by", 20, c => (c.old ? c.createdByName : "")],
     ["Tower", 26, c => c.tower],
     ["Unit", 12, c => c.unit],
     ["Contract", 20, c => c.contract],
@@ -1354,17 +1379,19 @@ function cmpReportWorkbook(ExcelJS, complaints) {
     ["Phone", 17, c => c.phone],
     ["Complaint", 50, c => c.text],
     ["Assigned to", 24, c => c.assignedTo.join(", ")],
-    ["Passed 48 hours", 12, c => (c.passed48 ? "Yes" : "No")],
+    ["Passed 48 hours", 12, c => (c.passed48 ? "Yes" : dayOnly(c, c.closedAt) ? "Not counted" : "No")],
     ["Escalated", 12, c => (escalation(c).at ? "Yes" : "No")],
     ["Escalated at", 18, c => when(escalation(c).at), TIME],
     ["Escalated by", 20, c => escalation(c).name],
     ["Escalation reason", 32, c => escalation(c).text],
     ["Follow up", 32, c => c.followUp],
-    ["Closed at", 18, c => when(c.closedAt), TIME],
-    ["Closed by", 20, c => c.closedBy],
+    ["Closed at", 18, c => when(c.closedAt), TIME, c => dayOnly(c, c.closedAt)],
+    ["Closed by", 20, c => c.closedBy || (c.closedAt ? "Not recorded" : "")],
     ["Resolution", 40, c => c.resolution],
-    ["Hours to close", 12, c => (c.closedAt ? Math.round((when(c.closedAt) - when(c.createdAt)) / 360000) / 10 : null), "0.0"],
-    ["Hours open so far", 12, c => (c.closedAt ? null : Math.round((now - when(c.createdAt)) / 360000) / 10), "0.0"],
+    ["Days to close", 12, c => (c.closedAt ? days(c.createdAt, c.closedAt) : null), "0"],
+    ["Days open so far", 12, c => (c.closedAt ? null : days(c.createdAt, today)), "0"],
+    ["Hours to close (new only)", 14, c => (c.closedAt && !c.old ? Math.round((when(c.closedAt) - when(c.createdAt)) / 360000) / 10 : null), "0.0"],
+    ["Hours open so far (new only)", 14, c => (c.closedAt || c.old ? null : Math.round((now - when(c.createdAt)) / 360000) / 10), "0.0"],
     ["Times called again", 12, c => c.history.filter(h => h.kind === "Customer called again").length, "0"],
     ["Times reopened", 12, c => c.history.filter(h => h.kind.startsWith("Reopened")).length, "0"],
     ["Last updated", 18, c => when(c.updatedAt), TIME],
@@ -1374,11 +1401,11 @@ function cmpReportWorkbook(ExcelJS, complaints) {
     ["Reference", 12, h => h.ref],
     ["Tower", 26, h => h.tower],
     ["Unit", 12, h => h.unit],
-    ["When", 18, h => when(h.at), TIME],
-    ["By", 22, h => h.name],
+    ["When", 18, h => when(h.at), TIME, h => h.dayOnly],
+    ["By", 22, h => h.name || "Not recorded"],
     ["Action", 26, h => h.kind],
     ["Details", 70, h => h.text]
-  ], complaints.flatMap(c => c.history.map(h => Object.assign({ ref: c.ref, tower: c.tower, unit: c.unit }, h))));
+  ], complaints.flatMap(c => c.history.map(h => Object.assign({ ref: c.ref, tower: c.tower, unit: c.unit, dayOnly: dayOnly(c, h.at) }, h))));
   return wb;
 }
 
