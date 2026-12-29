@@ -243,6 +243,7 @@ function handleLogout() {
   if (typeof stopBreakQueuePolling === "function") stopBreakQueuePolling();
   if (typeof notesClearAll === "function") notesClearAll(); // 📝 خروج يدوي = نمسح النوتس ونوقف أي منبّه
   if (typeof complaintsClearAll === "function") complaintsClearAll(); // 📣 نقفل أي شكوى أو مرفق مفتوح
+  if (typeof guideClearAll === "function") guideClearAll(); // 🧭
   navigateTo('login-page');
 }
 
@@ -319,6 +320,7 @@ function updateUIForRole() {
   if (rosterAdminBtn) rosterAdminBtn.style.display = isAdmin() ? "inline-flex" : "none";
   const ccPulseMenuCard = document.getElementById("ccPulseMenuCard");
   if (ccPulseMenuCard) ccPulseMenuCard.style.display = isAdmin() ? "flex" : "none";
+  if (typeof guideUpdateCard === "function") guideUpdateCard(); // 🧭
   const breakAdminControlsCard = document.getElementById("breakAdminControlsCard");
   if (breakAdminControlsCard) breakAdminControlsCard.style.display = isAdmin() ? "block" : "none";
   updateUserProfileUI();

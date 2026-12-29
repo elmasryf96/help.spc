@@ -13,9 +13,9 @@
     <meta http-equiv="Pragma" content="no-cache">
     <meta http-equiv="Expires" content="0">
 
-    <link rel="stylesheet" href="./style.css?v=20261229.172432">
+    <link rel="stylesheet" href="./style.css?v=20261229.203809">
     <!-- 🧊 Liquid Glass theme (override layer). لو عايز ترجع الشكل القديم: شيل السطرين اللي تحت (link + script) -->
-    <link rel="stylesheet" href="./glass.css?v=20261229.172432">
+    <link rel="stylesheet" href="./glass.css?v=20261229.203809">
     <script>
         // بيقرر قبل أول رسم لو نقفل البلور (Lite): الاختيار اليدوي "glassMode" أقوى، ولو مفيش بنقرر بالجهاز (ذاكرة <= 4GB أو أنوية <= 2)
         (function () {
@@ -212,6 +212,12 @@
                     <div class="menu-icon"><i class="fa-solid fa-bullhorn"></i></div>
                     <h3>Complaint Tracker</h3>
                     <div class="btn-primary">Open Complaints <i class="fa-solid fa-headset"></i></div>
+                </div>
+
+                <div class="menu-card" id="guideMenuCard" onclick="navigateTo('guide-page')" style="display: none;">
+                    <div class="menu-icon"><i class="fa-solid fa-compass"></i></div>
+                    <h3>Case Guide</h3>
+                    <div class="btn-primary">Open Guide <i class="fa-solid fa-arrow-right"></i></div>
                 </div>
 
                 <div class="menu-card" id="ccPulseMenuCard" onclick="navigateTo('cc-pulse-page')" style="display: none;">
@@ -2069,6 +2075,106 @@
             <div id="cmpReminderBody" class="cmp-modal-body cmp-list"></div>
         </div>
     </div>
+    <div id="guide-page" class="page hidden-page">
+        <div class="container">
+            <style>
+                #guideApp, #guideQuestions { max-width: 760px; margin: 0 auto; padding: 0 16px; color: #1e293b; line-height: 1.55; }
+                #guideApp { padding-bottom: 24px; }
+                #guideApp button { font: inherit; min-height: 44px; cursor: pointer; border-radius: 10px; border: 1.5px solid #cbd5e1; background: #fff; color: #1e293b; padding: 10px 14px; }
+                #guideApp button:hover { background: #fffbe6; border-color: var(--primary-yellow); }
+                #guideApp button:focus-visible { outline: 3px solid #2563eb; outline-offset: 2px; }
+                #guideApp h2 { font-size: 24px; line-height: 1.25; margin: 8px 0; color: var(--dark-navy); }
+                #guideApp h2:focus { outline: none; }
+                #guideApp h3 { font-size: 16px; margin: 20px 0 6px; color: var(--dark-navy); }
+                #guideApp p { margin: 0 0 10px; }
+                #guideApp ol, #guideApp ul { margin: 0; padding-left: 22px; }
+                #guideApp li { margin-bottom: 6px; }
+                .guide-bar { display: flex; gap: 8px; margin-bottom: 12px; }
+                .guide-bar button, .guide-opts button { font-weight: 700 !important; }
+                .guide-trail, .guide-help { color: #475569; font-size: 14px; }
+                .guide-trail { margin-bottom: 10px; }
+                .guide-opts { display: grid; gap: 10px; margin-top: 16px; }
+                .guide-opts button { text-align: left; }
+                .guide-opts small { display: block; font-weight: 400; color: #475569; }
+                .guide-two { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+                .guide-say { background: #fffbe6; border-radius: 12px; padding: 14px 16px; font-size: 17px; }
+                .guide-mail { background: #fff; border: 1.5px solid #cbd5e1; border-radius: 12px; padding: 14px 16px; white-space: pre-line; overflow-wrap: anywhere; margin-bottom: 8px; }
+                .guide-stop { background: #fde8e6; color: #8f1d14; border-radius: 12px; padding: 12px 16px; font-weight: 700; }
+                .guide-flag, #guideQuestions { background: #fff0d9; color: #7a4300; border-radius: 12px; line-height: 1.8; }
+                .guide-flag { padding: 10px 14px; margin-top: 10px; font-size: 15px; }
+                #guideQuestions { padding: 14px 18px; margin-bottom: 24px; }
+                #guideQuestions ol { margin: 0; padding-right: 22px; }
+            </style>
+            <!-- بيتحط أعلى أي صفحة فرعية عشان يدي زرار رجوع للداشبورد + منيو البروفايل/تسجيل الخروج -->
+<div class="brand-header relative-header">
+    <div class="logo-container" onclick="navigateTo('home-page')" style="cursor: pointer;">
+        <svg class="logo-svg" width="38" height="38" viewBox="0 0 100 120" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <circle cx="35" cy="18" r="5" fill="#E8D567"/>
+            <circle cx="68" cy="18" r="5" fill="#E8D567"/>
+            <circle cx="51.5" cy="7" r="5.5" fill="#E8D567"/>
+            <path d="M51.5 26C42.5 26 35 33.5 35 42.5C35 55 51.5 78 51.5 78C51.5 78 68 55 68 42.5C68 33.5 60.5 26 51.5 26Z" fill="#E8D567"/>
+            <circle cx="51.5" cy="42.5" r="6" fill="#FFFFFF"/>
+            <path d="M47 75L56 75L53.5 115L49.5 115L47 75Z" fill="#E8D567"/>
+        </svg>
+        <div class="logo-text">Smart <span>Collection</span></div>
+    </div>
+
+    <div style="display: flex; align-items: center; gap: 10px;">
+        <!-- 📞 WHO SPOKE TO - آخر 3 مكالمات لرقم موبايل (js/who-spoke.js) -->
+        <button type="button" class="admin-mini-btn" onclick="openWhoSpokeModal()" style="white-space: nowrap;" title="Who spoke to this customer?">
+            <i class="fa-solid fa-phone"></i> Who spoke to
+        </button>
+
+        <button type="button" class="admin-mini-btn" onclick="navigateTo('home-page')" style="white-space: nowrap;">
+            <i class="fa-solid fa-house"></i> Dashboard
+        </button>
+
+        <!-- 📌 PINNED NOTES - لوحة جانبية فيها النوتس المثبتة (js/notes.js) -->
+        <button type="button" class="admin-mini-btn notes-pin-btn" onclick="notesTogglePinnedDrawer(event)" title="Pinned notes" aria-label="Pinned notes">
+            <i class="fa-solid fa-thumbtack"></i>
+        </button>
+
+        <!-- 🔔 NOTES BELL - ريمايندرز جه معادها + نوتس جديدة (js/notes.js) -->
+        <button type="button" class="admin-mini-btn notes-bell-btn" onclick="notesToggleBellPanel(event)" title="Notifications" aria-label="Notifications">
+            <i class="fa-solid fa-bell"></i><span class="notes-bell-badge" style="display: none;">0</span>
+        </button>
+
+        <!-- ☕ MY BREAK - بيفتح بوب أب عالمي، شغال في الخلفية دايمًا -->
+        <button type="button" class="admin-mini-btn" onclick="openBreakQueueModal()" style="white-space: nowrap;">
+            <i class="fa-solid fa-mug-hot"></i> <span class="myBreakNavBtnLabel">My Break</span>
+        </button>
+
+        <!-- 👤 USER PROFILE DROPDOWN WRAPPER -->
+        <div class="user-menu-wrapper">
+            <div class="user-badge-card" onclick="toggleProfileDropdown(event)">
+                <div class="user-avatar-circle user-avatar-text">ST</div>
+                <span class="display-user-fullname" style="font-weight: 800; font-size: 13px; color: var(--dark-navy);">SPC Team</span>
+                <i class="fa-solid fa-chevron-down" style="font-size: 11px; color: #64748b;"></i>
+            </div>
+
+            <!-- 🔽 Dropdown List -->
+            <div class="profile-dropdown-menu" onclick="event.stopPropagation()">
+                <div class="dropdown-user-info">
+                    <div class="dropdown-user-fullname" style="font-weight: 800; font-size: 13.5px; color: var(--dark-navy);">-</div>
+                    <div class="dropdown-user-email" style="font-size: 11px; font-weight: 700; color: #d97706;">-</div>
+                </div>
+                <button class="dropdown-item" onclick="openChangePasswordModal(); hideProfileDropdown();">
+                    <i class="fa-solid fa-key" style="color: #d97706;"></i> Change Password
+                </button>
+                <div class="dropdown-divider"></div>
+                <button class="dropdown-item danger-item" onclick="handleLogout()">
+                    <i class="fa-solid fa-right-from-bracket"></i> Logout
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+
+            <div class="system-title">🧭 Case Guide</div>
+            <div id="guideApp" aria-live="polite"></div>
+            <div id="guideQuestions" lang="ar" dir="rtl" hidden></div>
+        </div>
+    </div>
 <!-- Leave / Sick Leave / Compensation + عدادات الإجازات - منطقها كله في js/leave.js و Leave.gs (Apps Script) -->
 <!-- اتنقلت من تاب Leave في الروستر عشان تبقى صفحة لوحدها هتتربط بالمرتبات بعدين -->
     <div id="hr-page" class="page hidden-page">
@@ -2649,25 +2755,26 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.14.0/html2pdf.bundle.min.js"></script>
 
     <!-- 📜 Main Application Script -->
-    <script src="js/core.js?v=20261229.172432"></script>
-    <script src="js/auth.js?v=20261229.172432"></script>
-    <script src="js/noc.js?v=20261229.172432"></script>
-    <script src="js/break-queue.js?v=20261229.172432"></script>
-    <script src="js/navigation.js?v=20261229.172432"></script>
-    <script src="js/unit-mapping.js?v=20261229.172432"></script>
-    <script src="js/calculator.js?v=20261229.172432"></script>
-    <script src="js/towers.js?v=20261229.172432"></script>
-    <script src="js/tech-schedule.js?v=20261229.172432"></script>
-    <script src="js/leave.js?v=20261229.172432"></script>
-    <script src="js/hr-hours.js?v=20261229.172432"></script>
-    <script src="js/payroll.js?v=20261229.172432"></script>
-    <script src="js/who-spoke.js?v=20261229.172432"></script>
-    <script src="js/roster.js?v=20261229.172432"></script>
-    <script src="js/admin.js?v=20261229.172432"></script>
-    <script src="js/notes.js?v=20261229.172432"></script>
-    <script src="js/complaints.js?v=20261229.172432"></script>
-    <script src="js/cc-pulse.js?v=20261229.172432"></script>
-    <script src="js/glass.js?v=20261229.172432"></script>
-    <script src="js/init.js?v=20261229.172432"></script>
+    <script src="js/core.js?v=20261229.203809"></script>
+    <script src="js/auth.js?v=20261229.203809"></script>
+    <script src="js/noc.js?v=20261229.203809"></script>
+    <script src="js/break-queue.js?v=20261229.203809"></script>
+    <script src="js/navigation.js?v=20261229.203809"></script>
+    <script src="js/unit-mapping.js?v=20261229.203809"></script>
+    <script src="js/calculator.js?v=20261229.203809"></script>
+    <script src="js/towers.js?v=20261229.203809"></script>
+    <script src="js/tech-schedule.js?v=20261229.203809"></script>
+    <script src="js/leave.js?v=20261229.203809"></script>
+    <script src="js/hr-hours.js?v=20261229.203809"></script>
+    <script src="js/payroll.js?v=20261229.203809"></script>
+    <script src="js/who-spoke.js?v=20261229.203809"></script>
+    <script src="js/roster.js?v=20261229.203809"></script>
+    <script src="js/admin.js?v=20261229.203809"></script>
+    <script src="js/notes.js?v=20261229.203809"></script>
+    <script src="js/complaints.js?v=20261229.203809"></script>
+    <script src="js/guide.js?v=20261229.203809"></script>
+    <script src="js/cc-pulse.js?v=20261229.203809"></script>
+    <script src="js/glass.js?v=20261229.203809"></script>
+    <script src="js/init.js?v=20261229.203809"></script>
 </body>
 </html>
