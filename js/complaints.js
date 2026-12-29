@@ -14,6 +14,7 @@ let cmpReminderToken = null;    // الجلسة اللي ظهرلها التذك
 let cmpTowers = null;           // [{ id, name }]
 let cmpTowerContracts = [];     // أرقام عقود التاور المختار في الفورم
 let cmpTowerSeq = 0;
+let cmpUnitsNote = "Choose the tower first, or type the unit"; // اللي بيظهر في قايمة اليونتات وهي فاضية
 let cmpFiles = { new: [], note: [] };
 let cmpPendingRequest = { key: "", id: "" };
 let cmpRequestIds = {};         // "ref|op|text" -> رقم الطلب: إعادة المحاولة بعد قطع النت مابتتسجلش مرتين
@@ -440,16 +441,21 @@ function cmpLoadTowers() {
     });
 }
 
-// SBD-T1_705-T1 -> T1_705
+// SBD-T1_705-T1 -> T1_705. مش كل الأبراج بتكتب رقم العقد كده، فلو الشكل مختلف بنطلع أقرب رقم يونت بدل ما القايمة تبقى فاضية:
+// ABC-705 -> 705 ، ABC_705-T1 -> 705 ، ABC705 -> ABC705
 function cmpUnitOfContract(contractNo) {
-  const parts = String(contractNo).split("-");
-  return parts.length >= 3 ? parts.slice(1, -1).join("-").trim() : "";
+  const no = String(contractNo).trim();
+  const parts = no.split("-");
+  const usual = parts.length >= 3 ? parts.slice(1, -1).join("-").trim() : "";
+  if (usual) return usual;
+  const base = no.replace(/[\s\-_\/]+[OT]\d+$/i, "");
+  return base.replace(/^[A-Z]+[\s\-_\/]+(?=.*\d)/i, "").trim() || base;
 }
 
 function cmpFillUnits(keep) {
   const units = Array.from(new Set(cmpTowerContracts.map(cmpUnitOfContract).filter(Boolean))).sort((a, b) => a.localeCompare(b, "en", { numeric: true }));
   if (keep && !units.includes(keep)) units.unshift(keep);
-  cmpFillSelect("cmpUnit", [{ value: "", text: "" }].concat(units.map(u => ({ value: u, text: u }))), { tags: true, placeholder: "Choose or type the unit" });
+  cmpFillSelect("cmpUnit", [{ value: "", text: "" }].concat(units.map(u => ({ value: u, text: u }))), { tags: true, placeholder: "Choose or type the unit", language: { noResults: () => cmpUnitsNote } });
   if (keep) $("#cmpUnit").val(keep).trigger("change.select2");
 }
 
@@ -514,6 +520,7 @@ function cmpTowerChanged() {
   const tower = (cmpTowers || []).find(t => t.name === cmpEl("cmpTower").value);
   cmpTowerContracts = [];
   cmpSetContract("");
+  cmpUnitsNote = !tower ? "Choose the tower first, or type the unit" : tower.id ? "Loading the units... You can type the unit now" : "The units list is not available now. Type the unit";
   cmpFillUnits(cmpLastTower ? "" : $("#cmpUnit").val()); // يونت مكتوبة قبل ما التاور يتحدد بتفضل
   cmpLastTower = tower ? tower.name : "";
   cmpFillContracts(tower && tower.id ? "Loading the contracts..." : "");
@@ -524,13 +531,18 @@ function cmpTowerChanged() {
     .then(data => {
       if (seq !== cmpTowerSeq) return;
       cmpTowerContracts = (data.contracts || []).map(c => c.contract_no);
+      cmpUnitsNote = "The billing portal has no contracts for this tower. Type the unit";
       cmpFillUnits($("#cmpUnit").val()); // لو الإيجنت كتب اليونت قبل ما العقود توصل
       cmpFillContracts();
       const want = cmpWantContract.toUpperCase().replace(/[^A-Z0-9]/g, "");
       const found = want && cmpTowerContracts.find(c => c.toUpperCase().replace(/[^A-Z0-9]/g, "") === want);
       if (found) { cmpFillUnits(cmpUnitOfContract(found)); cmpPickContract(found); cmpCheckDuplicate(); }
     })
-    .catch(() => { if (seq === cmpTowerSeq) cmpFillContracts("Could not load the contracts, you can continue without one"); });
+    .catch(() => {
+      if (seq !== cmpTowerSeq) return;
+      cmpUnitsNote = "Could not load the units. Type the unit";
+      cmpFillContracts("Could not load the contracts, you can continue without one");
+    });
 }
 
 function cmpUnitChanged() {
