@@ -134,8 +134,13 @@ ADMIN_ONLY = [Depends(require_admin)]
 
 @app.get("/health")
 async def health():
-    """مفتوح عمدًا - للـ UptimeRobot بس، مفيهوش أي داتا."""
-    return {"ok": True}
+    """مفتوح عمدًا - للـ UptimeRobot، ولمتابعة تجهيز السيرفر بعد أي تشغيل (أعداد بس، مفيهوش أي داتا)."""
+    return {"ok": True, "up_seconds": int(time.time() - _SERVER_STARTED_AT),
+            "contract_lists_ready": len(_ready_contracts), "towers": len(_towers_cache["towers"] or [])}
+
+
+_SERVER_STARTED_AT = time.time()
+
 
 class TenantNocRequest(BaseModel):
     tenant_name: str
@@ -673,7 +678,15 @@ def _refresh_ready_contracts(property_id: str) -> asyncio.Task:
 async def _prepare_all_contracts_once():
     """مرة واحدة بعد تشغيل السيرفر: أرقام عقود كل تاور، واحد واحد وبطلبات HTTP خفيفة (من غير متصفح).
     مش لوب، ومش بيشتغل وقت تحويل PDF. اللي ميلحقش بيتجاب عادي أول ما حد يختاره."""
-    await asyncio.sleep(30)
+    for attempt in range(5):  # أول لوجين بعد التشغيل ممكن يفشل (المتصفح بيتقفل وقت تجهيز LibreOffice)
+        try:
+            await _refresh_towers_cache_if_stale()
+            if _towers_cache["towers"]:
+                break
+            _towers_cache["towers"] = None
+        except Exception as e:
+            print(f"⚠️ تجهيز العقود: قايمة التاورز لسه مجتش ({type(e).__name__})")
+        await asyncio.sleep(20 * (attempt + 1))
     for t in list(_towers_cache["towers"] or []):
         while _pdf_lock.locked():
             await asyncio.sleep(2)
@@ -682,7 +695,7 @@ async def _prepare_all_contracts_once():
                 await asyncio.shield(_refresh_ready_contracts(t["id"]))
             except Exception:
                 pass
-            await asyncio.sleep(1)
+            await asyncio.sleep(0.3)
     print(f"✅ عقود {len(_ready_contracts)} تاور جاهزة")
 
 
@@ -854,9 +867,9 @@ async def _warm_portal_once():
     try:
         await get_portal_session_cookie()
         await _refresh_towers_cache_if_stale()
-        await _prepare_all_contracts_once()
     except Exception as e:
         print(f"⚠️ Portal warm-up (مرة واحدة) فشل - هيتعمل عند أول طلب: {e}")
+    await _prepare_all_contracts_once()
 
 
 @app.on_event("startup")
@@ -873,8 +886,9 @@ async def api_contract_numbers(property_id: str, fresh: bool = False):
     القايمة الجاهزة بترجع فورًا، ولو عدّى عليها دقيقة بنحدّثها في الخلفية ونرجّع stale=true،
     والصفحة ساعتها بتسأل تاني بـ fresh=1 عشان تستلم الجديدة."""
     entry = _ready_contracts.get(property_id)
-    stale = bool(entry) and time.time() - entry["at"] > READY_CONTRACTS_FRESH_SECONDS
-    if entry is None or stale:
+    ready = entry is not None
+    stale = ready and time.time() - entry["at"] > READY_CONTRACTS_FRESH_SECONDS
+    if not ready or stale or fresh:
         task = _refresh_ready_contracts(property_id)
         if entry is None or fresh:
             try:
@@ -883,7 +897,7 @@ async def api_contract_numbers(property_id: str, fresh: bool = False):
                 if entry is None:
                     raise
     # _prewarm_tower_in_background(property_id)  # اتوقف: بحث الفورم مش محتاجه
-    head = json.dumps({"property_id": property_id, "count": entry["count"], "stale": stale})
+    head = json.dumps({"property_id": property_id, "count": entry["count"], "stale": stale, "ready": ready})
     return Response(f'{head[:-1]}, "contracts": {entry["json"]}}}', media_type="application/json")
 
 
