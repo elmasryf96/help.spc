@@ -485,7 +485,7 @@ async function cmpCheckNewTowers(towers) {
 const CMP_GLUED_CODES = new RegExp("^(?:" + [
   "CST[12]",                                      // Centurion Star A / B
   "A(?:BR|RB)[12](?=\\d)",                        // Al Reem Bay 1 / 2
-  "DA(?=\\d|RT?\\d)", "AW(?=R?\\d)",             // Al Dana ، Al Wifaq
+  "DA(?=\\d|RT?\\d)", "AW(?=[RBG]?\\d)",             // Al Dana ، Al Wifaq
   "JU(?=P?\\d)", "MB(?=R?\\d)",                  // Julphar ، Marina Bay
   "SM[12](?=\\d{3,4}$)",                          // Shams Meera 1 / 2
   "LM[A-D](?=T?\\d)", "LM(?=TH\\d)",             // Lamar
@@ -511,7 +511,7 @@ function cmpUnitOfContract(contractNo) {
 
   const base = no
     .replace(/(\d|[\s\-_/])[\s\-_/]*P[OT]\d*$/i, "$1")
-    .replace(/(?:[\s\-_/.]+|(\d[\s\-]*[A-D]?))[OT]\d+$/i, "$1")
+    .replace(/(?:[\s\-_/.]+|(\d[\s\-]*[A-D]?|\dSH))[OT]\d+$/i, "$1")
     .replace(/[\s\-_/.]+$/, "");
   const lamar = base.match(/^LM(\d+)[A-D]$/i);
   if (lamar) return lamar[1];
@@ -565,7 +565,7 @@ function cmpNoContractText() {
 // PO = مالك سابق ، PT = مستأجر سابق (وساعات مكتوبة O1 (P) أو (P)T). بيرجع O أو T أو فاضي
 function cmpPreviousType(contractNo) {
   const no = String(contractNo).trim();
-  if (/^AW\s?R?\d+$/i.test(no)) return "T"; // Al Wifaq من غير آخر = مستأجر حسابه اتقفل
+  if (/^AW\s?(?:R?\d+|G\d+SH)$/i.test(no)) return "T"; // Al Wifaq من غير آخر = مستأجر حسابه اتقفل
   const end = no.match(/(?:^|[\s\-_/.\d])P([OT])\d*$/i) || no.match(/([OT])\d+\s*\(P\)$/i) || no.match(/\(P\)\s*([OT])\d*$/i);
   return end ? end[1].toUpperCase() : "";
 }
@@ -579,7 +579,7 @@ function cmpContractLabel(contractNo) {
 function cmpContractType(contractNo) {
   const previous = cmpPreviousType(contractNo);
   if (previous) return previous === "O" ? "Owner" : "Tenant";
-  const end = String(contractNo).trim().match(/(?:^|[\s\-_/.\d]|[\d\s\-][A-D]|Retail\d+R)([OT])\d+$/i);
+  const end = String(contractNo).trim().match(/(?:^|[\s\-_/.\d]|[\d\s\-][A-D]|\dSH|Retail\d+R)([OT])\d+$/i);
   return !end ? "" : end[1].toUpperCase() === "O" ? "Owner" : "Tenant";
 }
 
@@ -1285,58 +1285,6 @@ function cmpCloseReport() {
   const m = cmpEl("cmpReportModal");
   if (!m) return;
   m.style.display = "none";
-  cmpTowerCheckRun++; // بيوقف لفة التاورز لو شغالة
-  cmpEl("cmpTowersBtn").disabled = false;
-}
-
-// 🏢 لفة على كل التاورز: عدد العقود، وأي أرقام شكلها غريب (قراية بس). النتيجة نص بيتنسخ
-let cmpTowerCheckRun = 0;
-
-function cmpTowerCheckLine(name, contracts) {
-  if (!contracts.length) return `NO CONTRACTS | ${name}`;
-  const pick = (list, max) => Array.from(new Set(list)).slice(0, max).map(no => `${no} -> ${cmpUnitOfContract(no)}`).join(" ; ");
-  const noUnit = contracts.filter(no => cmpUnitOfContract(no) === no), noType = contracts.filter(no => !cmpContractType(no));
-  return [noUnit.length || noType.length ? "CHECK" : "OK", name, `${contracts.length} contracts`, `e.g. ${pick([contracts[0], contracts[contracts.length - 1]], 2)}`,
-    noUnit.length && `${noUnit.length} not split: ${pick(noUnit, 12)}`, noType.length && `${noType.length} without O/T: ${pick(noType, 12)}`].filter(Boolean).join(" | ");
-}
-
-async function cmpCheckTowers() {
-  const run = ++cmpTowerCheckRun, btn = cmpEl("cmpTowersBtn"), out = cmpEl("cmpTowersOut");
-  const get = url => fetch(url).then(r => { if (!r.ok) throw new Error("error " + r.status); return r.json(); });
-  btn.disabled = true;
-  cmpEl("cmpTowersCopy").style.display = "none";
-  out.style.display = "none";
-  try {
-    const towers = (await get(PYTHON_BACKEND_TOWERS_URL)).towers || [];
-    const lines = [];
-    for (let i = 0; i < towers.length; i++) {
-      if (run !== cmpTowerCheckRun) return; // النافذة اتقفلت
-      cmpReportMsg(`Checking ${i + 1} of ${towers.length}: ${towers[i].name}`, "info");
-      const url = `${PYTHON_BACKEND_CONTRACT_NUMBERS_URL}?property_id=${encodeURIComponent(towers[i].id)}`;
-      try {
-        const data = await get(url).catch(() => get(url));
-        lines.push(cmpTowerCheckLine(towers[i].name, (data.contracts || []).map(c => String(c.contract_no).trim()).filter(Boolean)));
-      } catch (err) { lines.push(`FAILED | ${towers[i].name} | ${err.message}`); }
-    }
-    if (run !== cmpTowerCheckRun) return;
-    const count = word => lines.filter(l => l.startsWith(word)).length;
-    const total = `${lines.length} towers: ${count("OK")} fine, ${count("CHECK")} to check, ${count("NO CONTRACTS")} without contracts, ${count("FAILED")} failed`;
-    const order = ["FAILED", "NO CONTRACTS", "CHECK", "OK"];
-    out.value = [total].concat(lines.sort((a, b) => order.indexOf(a.split(" | ")[0]) - order.indexOf(b.split(" | ")[0]))).join("\n");
-    out.style.display = "";
-    cmpEl("cmpTowersCopy").style.display = "";
-    cmpReportMsg(`✅ ${total}`, "ok");
-  } catch (err) {
-    if (run === cmpTowerCheckRun) cmpReportMsg("Could not load the towers, try again in a minute", "error");
-  } finally {
-    if (run === cmpTowerCheckRun) btn.disabled = false;
-  }
-}
-
-function cmpCopyTowers() {
-  const out = cmpEl("cmpTowersOut");
-  out.select();
-  navigator.clipboard.writeText(out.value).then(() => spcToast("Copied", "success"), () => spcToast("Press Ctrl+C to copy the selected text", "warning"));
 }
 
 async function cmpPullReport(event) {
