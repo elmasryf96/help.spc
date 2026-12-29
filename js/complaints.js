@@ -1188,7 +1188,61 @@ function cmpOpenReport() {
 
 function cmpCloseReport() {
   const m = cmpEl("cmpReportModal");
-  if (m) m.style.display = "none";
+  if (!m) return;
+  m.style.display = "none";
+  cmpTowerCheckRun++; // بيوقف لفة التاورز لو شغالة
+  cmpEl("cmpTowersBtn").disabled = false;
+}
+
+// 🏢 لفة على كل التاورز: عدد العقود، وأي أرقام شكلها غريب (قراية بس). النتيجة نص بيتنسخ
+let cmpTowerCheckRun = 0;
+
+function cmpTowerCheckLine(name, contracts) {
+  if (!contracts.length) return `NO CONTRACTS | ${name}`;
+  const usual = no => no.split("-").length >= 3 || CMP_CENTURION.test(no);
+  const pick = list => Array.from(new Set(list)).slice(0, 4).map(no => `${no} -> ${cmpUnitOfContract(no)}`).join(" ; ");
+  const other = contracts.filter(no => !usual(no)), noType = contracts.filter(no => !cmpContractType(no));
+  return [other.length || noType.length ? "CHECK" : "OK", name, `${contracts.length} contracts`, `e.g. ${pick([contracts[0], contracts[contracts.length - 1]])}`,
+    other.length && `${other.length} in another format: ${pick(other)}`, noType.length && `${noType.length} without O/T at the end: ${pick(noType)}`].filter(Boolean).join(" | ");
+}
+
+async function cmpCheckTowers() {
+  const run = ++cmpTowerCheckRun, btn = cmpEl("cmpTowersBtn"), out = cmpEl("cmpTowersOut");
+  const get = url => fetch(url).then(r => { if (!r.ok) throw new Error("error " + r.status); return r.json(); });
+  btn.disabled = true;
+  cmpEl("cmpTowersCopy").style.display = "none";
+  out.style.display = "none";
+  try {
+    const towers = (await get(PYTHON_BACKEND_TOWERS_URL)).towers || [];
+    const lines = [];
+    for (let i = 0; i < towers.length; i++) {
+      if (run !== cmpTowerCheckRun) return; // النافذة اتقفلت
+      cmpReportMsg(`Checking ${i + 1} of ${towers.length}: ${towers[i].name}`, "info");
+      const url = `${PYTHON_BACKEND_CONTRACT_NUMBERS_URL}?property_id=${encodeURIComponent(towers[i].id)}`;
+      try {
+        const data = await get(url).catch(() => get(url));
+        lines.push(cmpTowerCheckLine(towers[i].name, (data.contracts || []).map(c => String(c.contract_no).trim()).filter(Boolean)));
+      } catch (err) { lines.push(`FAILED | ${towers[i].name} | ${err.message}`); }
+    }
+    if (run !== cmpTowerCheckRun) return;
+    const count = word => lines.filter(l => l.startsWith(word)).length;
+    const total = `${lines.length} towers: ${count("OK")} fine, ${count("CHECK")} to check, ${count("NO CONTRACTS")} without contracts, ${count("FAILED")} failed`;
+    const order = ["FAILED", "NO CONTRACTS", "CHECK", "OK"];
+    out.value = [total].concat(lines.sort((a, b) => order.indexOf(a.split(" | ")[0]) - order.indexOf(b.split(" | ")[0]))).join("\n");
+    out.style.display = "";
+    cmpEl("cmpTowersCopy").style.display = "";
+    cmpReportMsg(`✅ ${total}`, "ok");
+  } catch (err) {
+    if (run === cmpTowerCheckRun) cmpReportMsg("Could not load the towers, try again in a minute", "error");
+  } finally {
+    if (run === cmpTowerCheckRun) btn.disabled = false;
+  }
+}
+
+function cmpCopyTowers() {
+  const out = cmpEl("cmpTowersOut");
+  out.select();
+  navigator.clipboard.writeText(out.value).then(() => spcToast("Copied", "success"), () => spcToast("Press Ctrl+C to copy the selected text", "warning"));
 }
 
 async function cmpPullReport(event) {

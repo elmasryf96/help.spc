@@ -164,6 +164,13 @@
                     <button type="submit" id="cmpReportBtn" class="notes-btn notes-btn-primary"><i class="fa-solid fa-file-excel"></i> Download Excel</button>
                 </div>
                 <div id="cmpReportMsg" class="notes-msg" role="status" style="display: none;"></div>
+                <h4>Check towers</h4>
+                <p class="cmp-report-hint">Goes through every tower and shows which ones have no contracts or unusual contract numbers. It takes a few minutes, keep this window open.</p>
+                <textarea id="cmpTowersOut" class="combo-input notes-textarea" rows="8" readonly aria-label="Towers check result" style="display: none;"></textarea>
+                <div class="cmp-action-buttons">
+                    <button type="button" id="cmpTowersBtn" class="notes-btn notes-btn-ghost" onclick="cmpCheckTowers()"><i class="fa-solid fa-building"></i> Check all towers</button>
+                    <button type="button" id="cmpTowersCopy" class="notes-btn notes-btn-primary" style="display: none;" onclick="cmpCopyTowers()"><i class="fa-solid fa-copy"></i> Copy result</button>
+                </div>
             </form>
         </div>
     </div>
