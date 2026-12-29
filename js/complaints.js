@@ -14,7 +14,7 @@ let cmpReminderToken = null;    // الجلسة اللي ظهرلها التذك
 let cmpTowers = null;           // [{ id, name }]
 let cmpTowerContracts = [];     // أرقام عقود التاور المختار في الفورم
 let cmpTowerSeq = 0;
-let cmpUnitsNote = "Choose the tower first, or type the unit"; // اللي بيظهر في قايمة اليونتات وهي فاضية
+let cmpContractsNote = "Choose the tower first"; // اللي بيظهر في قايمة العقود وهي فاضية
 let cmpFiles = { new: [], note: [] };
 let cmpPendingRequest = { key: "", id: "" };
 let cmpRequestIds = {};         // "ref|op|text" -> رقم الطلب: إعادة المحاولة بعد قطع النت مابتتسجلش مرتين
@@ -23,8 +23,8 @@ let cmpDrafts = {};             // "ref|op" -> كلام لسه ماتحفظش
 let cmpDetail = null;           // آخر رد detail معروض
 let cmpAuto = {};               // الاسم والتليفون اللي اتملوا من العقد (لو الإيجنت غيّرهم مابنلمسهمش)
 let cmpWantContract = "";       // عقد اتكتب في خانة البحث - بيتختار لوحده أول ما عقود التاور توصل
+let cmpWantUnit = "";           // يونت اتكتبت في خانة البحث - قايمة العقود بتفتح عليها
 let cmpContractSeq = 0;
-let cmpLastTower = "";
 let cmpSaved = null;            // { ref, name, old, failed, lang }
 let cmpOpenRef = "";
 let cmpEscalateTo = [];         // إيميل التصعيد هيروح لمين لو اليوزر ده داس (فاضية = الزرار مش بيظهر)
@@ -424,7 +424,6 @@ function cmpFillSelect(id, options, extra) {
 function cmpFillTowers() {
   const options = cmpTowers.map(t => ({ value: t.name, text: t.name }));
   cmpFillSelect("cmpTower", [{ value: "", text: "-- Select tower --" }].concat(options));
-  cmpFillUnits();
   cmpFillContracts();
 }
 
@@ -443,69 +442,145 @@ function cmpLoadTowers() {
 
 // SBD-T1_705-T1 -> T1_705. مش كل الأبراج بتكتب رقم العقد كده، فلو الشكل مختلف بنطلع أقرب رقم يونت بدل ما القايمة تبقى فاضية:
 // ABC-705 -> 705 ، ABC_705-T1 -> 705 ، ABC705 -> ABC705
+// سنشوريان A و B: CST1 / CST2 وبعدها اليونت وبعدها T أو O ورقم، بأي فاصل أو من غير: CST1-101T1 -> 101
+const CMP_CENTURION = /^CST[12][\s\-_\/.]*(.*?[^\s\-_\/.])[\s\-_\/.]*(?:[OT]\d+)?$/i;
+
 function cmpUnitOfContract(contractNo) {
   const no = String(contractNo).trim();
+  const centurion = no.match(CMP_CENTURION);
+  if (centurion) return centurion[1].toUpperCase();
   const parts = no.split("-");
   const usual = parts.length >= 3 ? parts.slice(1, -1).join("-").trim() : "";
   if (usual) return usual;
-  const base = no.replace(/[\s\-_\/]+[OT]\d+$/i, "");
+  const base = no.replace(/(?:[\s\-_\/]+|(\d))[OT]\d+$/i, "$1");
   return base.replace(/^[A-Z]+[\s\-_\/]+(?=.*\d)/i, "").trim() || base;
 }
 
-function cmpFillUnits(keep) {
-  const units = Array.from(new Set(cmpTowerContracts.map(cmpUnitOfContract).filter(Boolean))).sort((a, b) => a.localeCompare(b, "en", { numeric: true }));
-  if (keep && !units.includes(keep)) units.unshift(keep);
-  cmpFillSelect("cmpUnit", [{ value: "", text: "" }].concat(units.map(u => ({ value: u, text: u }))), { tags: true, placeholder: "Choose or type the unit", language: { noResults: () => cmpUnitsNote } });
-  if (keep) $("#cmpUnit").val(keep).trigger("change.select2");
+// قايمة العقود: بحث برقم اليونت أو العقد، ومرتبة باليونت. value: العقد اللي يفضل متختار
+function cmpFillContracts(value) {
+  const $el = $("#cmpContract");
+  if (!$el.length) return;
+  const wasOpen = $el.data("select2") && $el.data("select2").isOpen();
+  const term = wasOpen ? $(".select2-container--open .select2-search__field").val() : "";
+  const list = Array.from(new Set(cmpTowerContracts)).map(no => ({ no, unit: cmpUnitOfContract(no) }))
+    .sort((a, b) => a.unit.localeCompare(b.unit, "en", { numeric: true }) || a.no.localeCompare(b.no, "en", { numeric: true }));
+  cmpFillSelect("cmpContract", [{ value: "", text: "" }].concat(list.map(c => ({ value: c.no, text: c.no }))), {
+    placeholder: "Type the unit or contract number",
+    matcher: (params, option) => !params.term || !params.term.trim() || (option.id && cmpContractMatches(option.id, params.term)) ? option : null,
+    templateResult: o => o.id ? $("<span>").append($("<b>").text(o.id), $("<small>").text(["Unit " + cmpUnitOfContract(o.id), cmpContractType(o.id)].filter(Boolean).join(", "))).addClass("cmp-contract-option") : o.text,
+    language: { noResults: cmpNoContractText }
+  });
+  // يونت اتكتبت في خانة البحث: القايمة بتفتح على عقودها
+  $el.off("select2:open.cmp").on("select2:open.cmp", () => setTimeout(() => {
+    const search = $(".select2-container--open .select2-search__field");
+    if (cmpWantUnit && !$el.val() && !search.val()) search.val(cmpWantUnit).trigger("input");
+  }));
+  if (value) $el.val(value).trigger("change.select2");
+  if (wasOpen) cmpOpenContracts(term);
 }
 
-// عقود اليونت المختارة كأزرار. message: بيتعرض مكانهم (تحميل / خطأ)
-function cmpFillContracts(message) {
-  const box = cmpEl("cmpContracts");
-  if (!box) return;
-  const unit = $("#cmpUnit").val() || "", chosen = cmpEl("cmpContract").value;
-  const list = unit ? cmpTowerContracts.filter(c => cmpUnitsMatch(cmpUnitOfContract(c), unit)) : [];
-  box.innerHTML = list.map(c => `<button type="button" class="cmp-contract" data-cmp-contract="${cmpEsc(c)}" aria-pressed="${c === chosen}"><b>${cmpEsc(c)}</b><span>${cmpContractType(c)}</span></button>`).join("") ||
-    `<div class="cmp-report-hint">${message || (!cmpEl("cmpTower").value || !unit ? "The contracts of the unit show here after you choose the tower and unit" : "No contract found for this unit, fill in the details below")}</div>`;
+function cmpOpenContracts(term) {
+  $("#cmpContract").select2("open");
+  if (term) $(".select2-container--open .select2-search__field").val(term).trigger("input");
 }
 
-// آخر جزء في رقم العقد: O + رقم = مالك، T + رقم = مستأجر، غير كده الإيجنت يختار
+// "104" بتجيب عقود اليونت 104 (و 1041) مش أي عقد جواه 104
+function cmpContractMatches(contractNo, term) {
+  const norm = v => String(v).toUpperCase().replace(/[^A-Z0-9]/g, "");
+  const want = norm(cmpPlain(term)), unit = cmpUnitOfContract(contractNo);
+  if (!want) return false;
+  return [unit].concat(unit.split(/[\s_\-/]+/), unit.match(/\d+/g) || []).some(part => norm(part).startsWith(want)) ||
+    (/[A-Z]/.test(want) && norm(contractNo).includes(want));
+}
+
+function cmpNoContractText() {
+  const typed = String($(".select2-container--open .select2-search__field").val() || "").trim();
+  if (!cmpTowerContracts.length || !typed) return cmpContractsNote;
+  return CMP_FULL_CONTRACT.test(typed) ? cmpWrongTower(typed) : `No contract for "${typed}" in this tower. Tick "Not registered / no contract"`;
+}
+
+// آخر رقم العقد: O + رقم = مالك، T + رقم = مستأجر (بفاصل أو لازقين في اليونت)، غير كده الإيجنت يختار
 function cmpContractType(contractNo) {
-  const last = String(contractNo).split("-").pop().trim();
-  return /^O\d+$/i.test(last) ? "Owner" : /^T\d+$/i.test(last) ? "Tenant" : "";
+  const end = String(contractNo).trim().match(/(?:^|[\s\-_\/.\d])([OT])\d+$/i);
+  return !end ? "" : end[1].toUpperCase() === "O" ? "Owner" : "Tenant";
 }
 
-function cmpSetContract(contractNo) {
+// رقم عقد كامل مش يونت (CST1104O1)
+const CMP_FULL_CONTRACT = /^[A-Z]{2,}.*\d[\s\-_\/]*[OT]\d+$/i;
+
+function cmpFindContract(text) {
+  const norm = v => v.toUpperCase().replace(/[^A-Z0-9]/g, "");
+  return cmpTowerContracts.find(c => norm(c) === norm(text));
+}
+
+function cmpWrongTower(contractNo) {
+  const centurion = contractNo.match(/^CST([12])/i);
+  const tower = centurion && (cmpTowers || []).find(t => new RegExp(`^Centurion Star.* ${centurion[1] === "1" ? "A" : "B"}$`, "i").test(t.name.trim()));
+  const other = tower && tower.name !== cmpEl("cmpTower").value;
+  return `Contract ${contractNo.toUpperCase()} is not in this tower. ${other ? `It is from ${tower.name}` : "Check the tower"}`;
+}
+
+// عقد اتكتب في خانة البحث: لو في التاور ده بيتختار، ولو مش فيه بنقول
+function cmpUseWantedContract() {
+  if (!cmpWantContract || !cmpTowerContracts.length) return;
+  const found = cmpFindContract(cmpWantContract);
+  if (!found) { cmpEl("cmpContractMsg").textContent = cmpWrongTower(cmpWantContract); return; }
+  cmpWantContract = "";
+  cmpFillContracts(found);
+  cmpContractChanged();
+}
+
+// اللي اتملى من العقد القديم ومحدش عدّله بيتمسح
+function cmpClearAuto() {
   cmpContractSeq++;
-  const input = cmpEl("cmpContract");
   cmpEl("cmpContractMsg").textContent = "";
-  if (input.value === contractNo) return;
-  // اللي اتملى من العقد القديم ومحدش عدّله بيتمسح
   Object.keys(cmpAuto).forEach(id => { if (cmpEl(id).value === cmpAuto[id]) cmpEl(id).value = ""; });
   cmpAuto = {};
-  input.value = contractNo;
-  cmpFillContracts();
 }
 
-function cmpPickContract(contractNo) {
-  const again = cmpEl("cmpContract").value === contractNo; // ضغطة تانية = إلغاء الاختيار
-  cmpSetContract(again ? "" : contractNo);
-  if (again) return;
-  cmpFillUnits(cmpUnitOfContract(contractNo) || $("#cmpUnit").val());
-  const type = cmpContractType(contractNo);
-  if (type) cmpEl("cmpCallerType").value = type;
+// العقد بيملى اليونت ومالك/مستأجر على طول، والاسم والموبايل لما الرد يوصل
+function cmpContractChanged() {
+  const contractNo = cmpEl("cmpContract").value;
+  cmpClearAuto();
+  if (!contractNo) { cmpCheckDuplicate(); return; }
+  cmpWantContract = cmpWantUnit = "";
+  const set = (id, value) => { cmpEl(id).value = value; cmpAuto[id] = value; };
+  set("cmpUnit", cmpUnitOfContract(contractNo));
+  set("cmpCallerType", cmpContractType(contractNo));
+  cmpCheckDuplicate();
   const seq = cmpContractSeq, msg = cmpEl("cmpContractMsg");
   msg.textContent = "Getting the name and phone, you can keep typing the complaint...";
   fetch(`${PYTHON_BACKEND_CONTRACT_DETAIL_URL}?tower=${encodeURIComponent(cmpEl("cmpTower").value)}&contract=${encodeURIComponent(contractNo)}`)
     .then(r => { if (!r.ok) throw new Error("contract " + r.status); return r.json(); })
     .then(d => {
       if (seq !== cmpContractSeq) return;
-      const fill = (id, value) => { if (value && !cmpEl(id).value.trim()) { cmpEl(id).value = value; cmpAuto[id] = value; } };
+      const fill = (id, value) => { if (value && !cmpEl(id).value.trim()) set(id, value); };
       fill("cmpCallerName", String(d.customer_name || "").trim());
       fill("cmpPhone", String(d.phone || "").trim());
       msg.textContent = d.customer_name ? "" : "The name is not in the system, please type it";
     })
     .catch(() => { if (seq === cmpContractSeq) msg.textContent = "Could not get the name, please type it"; });
+}
+
+// "Not registered / no contract": اليونت والاسم والموبايل بالإيد. note: لو السيستم هو اللي علّمها (التاور مالوش عقود)
+function cmpSetNoContract(on, note) {
+  cmpEl("cmpNoContract").checked = on;
+  cmpEl("cmpContractBox").style.display = on ? "none" : "";
+  cmpEl("cmpUnitHint").textContent = on ? "" : "(filled from the contract)";
+  cmpEl("cmpNoContractNote").textContent = on && note || "";
+}
+
+function cmpNoContractChanged() {
+  const on = cmpEl("cmpNoContract").checked, type = cmpEl("cmpCallerType");
+  const unit = cmpEl("cmpUnit").value;
+  cmpSetNoContract(on);
+  cmpClearAuto();
+  cmpFillContracts();
+  if (on) {
+    cmpEl("cmpUnit").value = unit || cmpWantUnit;
+    if (!type.value) type.value = "Not registered";
+  } else if (type.value === "Not registered") type.value = "";
+  cmpCheckDuplicate();
 }
 
 // نفس قاعدة complaintUnitMatch_ على السيرفر: "705" = "T1_705"
@@ -518,42 +593,37 @@ function cmpUnitsMatch(a, b) {
 function cmpTowerChanged() {
   const seq = ++cmpTowerSeq;
   const tower = (cmpTowers || []).find(t => t.name === cmpEl("cmpTower").value);
+  const auto = cmpEl("cmpNoContractNote").textContent; // التاور اللي قبله كان من غير عقود، مش اختيار الإيجنت
+  if (auto) cmpSetNoContract(false);
   cmpTowerContracts = [];
-  cmpSetContract("");
-  cmpUnitsNote = !tower ? "Choose the tower first, or type the unit" : tower.id ? "Loading the units... You can type the unit now" : "The units list is not available now. Type the unit";
-  cmpFillUnits(cmpLastTower ? "" : $("#cmpUnit").val()); // يونت مكتوبة قبل ما التاور يتحدد بتفضل
-  cmpLastTower = tower ? tower.name : "";
-  cmpFillContracts(tower && tower.id ? "Loading the contracts..." : "");
+  cmpClearAuto();
+  cmpContractsNote = tower && tower.id ? "Loading the contracts..." : "Choose the tower first";
+  cmpFillContracts();
   cmpCheckDuplicate();
-  if (!tower || !tower.id) return;
+  const none = why => {
+    cmpContractsNote = why;
+    cmpFillContracts();
+    if (!cmpEl("cmpNoContract").checked) { cmpSetNoContract(true, `${why}. Type the unit and the caller details`); cmpEl("cmpUnit").value = cmpEl("cmpUnit").value || cmpWantUnit; }
+  };
+  if (!cmpEl("cmpTower").value) return;
+  if (!tower || !tower.id) { none("The contracts are not available now"); return; }
   fetch(`${PYTHON_BACKEND_CONTRACT_NUMBERS_URL}?property_id=${encodeURIComponent(tower.id)}`)
     .then(r => { if (!r.ok) throw new Error("contracts " + r.status); return r.json(); })
     .then(data => {
       if (seq !== cmpTowerSeq) return;
-      cmpTowerContracts = (data.contracts || []).map(c => c.contract_no);
-      cmpUnitsNote = "The billing portal has no contracts for this tower. Type the unit";
-      cmpFillUnits($("#cmpUnit").val()); // لو الإيجنت كتب اليونت قبل ما العقود توصل
+      cmpTowerContracts = (data.contracts || []).map(c => String(c.contract_no).trim()).filter(Boolean);
+      if (!cmpTowerContracts.length) { none("The billing portal has no contracts for this tower"); return; }
       cmpFillContracts();
-      const want = cmpWantContract.toUpperCase().replace(/[^A-Z0-9]/g, "");
-      const found = want && cmpTowerContracts.find(c => c.toUpperCase().replace(/[^A-Z0-9]/g, "") === want);
-      if (found) { cmpFillUnits(cmpUnitOfContract(found)); cmpPickContract(found); cmpCheckDuplicate(); }
+      if (!cmpEl("cmpNoContract").checked) cmpUseWantedContract();
     })
-    .catch(() => {
-      if (seq !== cmpTowerSeq) return;
-      cmpUnitsNote = "Could not load the units. Type the unit";
-      cmpFillContracts("Could not load the contracts, you can continue without one");
-    });
-}
-
-function cmpUnitChanged() {
-  const contract = cmpEl("cmpContract").value;
-  if (contract && !cmpUnitsMatch(cmpUnitOfContract(contract), $("#cmpUnit").val())) cmpSetContract("");
-  cmpFillContracts();
-  cmpCheckDuplicate();
+    .catch(() => { if (seq === cmpTowerSeq) none("Could not load the contracts"); });
 }
 
 function cmpCallerTypeChanged() {
-  if (cmpEl("cmpCallerType").value === "Not registered") cmpSetContract("");
+  if (cmpEl("cmpCallerType").value !== "Not registered" || cmpEl("cmpNoContract").checked) return;
+  cmpEl("cmpNoContract").checked = true;
+  cmpNoContractChanged();
+  cmpEl("cmpCallerType").value = "Not registered";
 }
 
 function cmpDuplicates() {
@@ -585,13 +655,13 @@ function cmpResetForm() {
   cmpTowerSeq++;
   cmpTowerContracts = [];
   cmpAuto = {};
-  cmpLastTower = "";
-  cmpWantContract = "";
-  cmpSetContract("");
+  cmpWantContract = cmpWantUnit = "";
+  cmpContractsNote = "Choose the tower first";
+  cmpClearAuto();
+  cmpSetNoContract(false);
   cmpFiles.new = [];
   cmpRenderFiles("new");
   $("#cmpTower").val("").trigger("change.select2");
-  cmpFillUnits();
   cmpFillContracts();
   cmpFormMsg("");
   cmpCheckDuplicate();
@@ -611,8 +681,8 @@ async function cmpNew() {
   cmpResetForm();
   cmpSwitchTab("new");
   if (cmpPlainDigits(q).length >= 7 && /^[+\d\s()\-.]+$/.test(cmpPlain(q))) cmpEl("cmpPhone").value = q;
-  else if (/^[^\s-]+-.+-[^\s-]+$/.test(q)) { cmpWantContract = q; cmpFillUnits(cmpUnitOfContract(q).toUpperCase()); }
-  else if (/\d/.test(q) && q.length <= 20 && !/^spc/i.test(q)) cmpFillUnits(q);
+  else if (/^[^\s-]+-.+-[^\s-]+$/.test(q) || CMP_FULL_CONTRACT.test(q)) cmpWantContract = q;
+  else if (/\d/.test(q) && q.length <= 20 && !/^spc/i.test(q)) cmpWantUnit = q;
   else if (q && !/\d/.test(q)) cmpEl("cmpCallerName").value = q;
   cmpEl("cmpNewCard").scrollIntoView({ block: "nearest" });
 }
@@ -687,6 +757,7 @@ async function cmpSubmit(event) {
     contract: cmpEl("cmpContract").value || "", callerName: cmpEl("cmpCallerName").value.trim(),
     phone: cmpEl("cmpPhone").value.trim(), text: cmpEl("cmpText").value.trim()
   };
+  if (data.tower && !data.contract && !cmpEl("cmpNoContract").checked) { cmpFormMsg(`Choose the contract, or tick "Not registered / no contract"`, "error"); return; }
   const isOld = cmpEl("cmpOld").checked;
   const missing = [["tower", "Tower"], ["unit", "Unit"], ["callerType", "Caller is"], ["callerName", "Caller name"], ["phone", "Caller phone"], ["text", "Complaint"]]
     .filter(f => !data[f[0]] && !(isOld && (f[0] === "callerName" || f[0] === "phone"))).map(f => f[1]);
@@ -1228,8 +1299,6 @@ document.addEventListener("click", ev => {
   const save = t.closest("[data-cmp-save]");
   if (save) { cmpAct(save.dataset.cmpSave === "2"); return; }
   if (t.closest("[data-cmp-cancel]")) { const where = cmpBox && cmpBox.where; cmpBox = null; cmpFiles.note = []; if (where) cmpDraw(where); return; }
-  const contract = t.closest("[data-cmp-contract]");
-  if (contract) { cmpPickContract(contract.dataset.cmpContract); return; }
   if (t.closest("[data-cmp-full]")) {
     cmpFullText = cmpFullText === cmpOpenRef ? "" : cmpOpenRef;
     cmpKeepFocus(() => cmpDraw("detail"));

@@ -2472,11 +2472,8 @@ input:checked + .slider:before { transform: translateX(20px); }
 .cmp-due-late { color: #b91c1c; }
 .cmp-check { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 14px; padding: 8px 0; cursor: pointer; }
 .cmp-check input { width: 20px; height: 20px; }
-.cmp-contracts { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 8px; max-height: 260px; overflow-y: auto; }
-.cmp-contracts .cmp-report-hint { grid-column: 1 / -1; margin: 0; }
-#cmpContractMsg { margin: 6px 0 0; }
-.cmp-contract { display: flex; justify-content: space-between; gap: 10px; min-height: 44px; align-items: center; padding: 8px 12px; border: 2px solid #cbd5e1; border-radius: 10px; background: #fff; color: var(--dark-navy); font: inherit; font-size: 14px; cursor: pointer; overflow-wrap: anywhere; text-align: left; }
-.cmp-contract[aria-pressed="true"] { border-color: var(--dark-navy); background: #fef9dc; }
+#cmpContractMsg, #cmpNoContractNote { margin: 0; }
+.cmp-contract-option { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 12px; overflow-wrap: anywhere; }
 .cmp-box { background: rgba(241, 245, 249, .95); border-radius: 12px; padding: 12px; margin-top: 8px; text-align: left; }
 .cmp-box label { display: block; font-weight: 800; font-size: 14px; margin-bottom: 6px; }
 .cmp-box .combo-input { width: 100%; box-sizing: border-box; }

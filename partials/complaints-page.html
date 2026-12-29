@@ -43,17 +43,19 @@
                         <select id="cmpTower" class="combo-input" onchange="cmpTowerChanged()"><option value="">-- Select tower --</option></select>
                     </div>
                     <div class="form-group">
-                        <label for="cmpUnit">Unit * <small>(choose or type it)</small></label>
-                        <select id="cmpUnit" class="combo-input" onchange="cmpUnitChanged()"><option value=""></option></select>
-                    </div>
-                    <div id="cmpDuplicate" class="cmp-warning cmp-wide" style="display: none;"></div>
-                    <div class="form-group cmp-wide">
-                        <label>Who is it? <small>(choosing a contract fills the name, type and phone)</small></label>
-                        <input type="hidden" id="cmpContract">
-                        <div id="cmpContracts" class="cmp-contracts"></div>
+                        <div id="cmpContractBox">
+                            <label for="cmpContract">Contract * <small>(type the unit number to find it)</small></label>
+                            <select id="cmpContract" class="combo-input" onchange="cmpContractChanged()"><option value=""></option></select>
+                        </div>
+                        <label class="cmp-check"><input type="checkbox" id="cmpNoContract" onchange="cmpNoContractChanged()"> Not registered / no contract</label>
+                        <div id="cmpNoContractNote" class="cmp-report-hint" role="status"></div>
                         <div id="cmpContractMsg" class="cmp-report-hint" role="status"></div>
                     </div>
-                    <div class="form-group cmp-wide">
+                    <div class="form-group">
+                        <label for="cmpUnit">Unit * <small id="cmpUnitHint">(filled from the contract)</small></label>
+                        <input type="text" id="cmpUnit" class="combo-input" maxlength="60" autocomplete="off" oninput="cmpCheckDuplicate()">
+                    </div>
+                    <div class="form-group">
                         <label for="cmpCallerType">Caller is *</label>
                         <select id="cmpCallerType" class="combo-input" onchange="cmpCallerTypeChanged()">
                             <option value="">-- Select --</option>
@@ -62,6 +64,7 @@
                             <option>Not registered</option>
                         </select>
                     </div>
+                    <div id="cmpDuplicate" class="cmp-warning cmp-wide" style="display: none;"></div>
                     <div class="form-group">
                         <label for="cmpCallerName">Caller name <span id="cmpCallerNameMark">*</span></label>
                         <input type="text" id="cmpCallerName" class="combo-input" maxlength="150" autocomplete="off">
