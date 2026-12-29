@@ -18,6 +18,7 @@ PAGE_ORDER = [
     "roster-page.html",
     "notes-page.html",
     "complaints-page.html",
+    "guide-page.html",
     "hr-page.html",
     "admin-page.html",
     "change-password-modal.html",

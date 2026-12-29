@@ -16,6 +16,11 @@ function navigateTo(pageId) {
     return;
   }
 
+  if (pageId === 'guide-page' && !guideAllowed()) {
+    alert("⛔ The case guide is not open for your account yet.");
+    return;
+  }
+
   const pages = document.querySelectorAll('.page');
   pages.forEach(page => {
     page.classList.remove('active-page');
@@ -78,6 +83,8 @@ function navigateTo(pageId) {
       initNotesPage();
     } else if (pageId === 'complaints-page') {
       initComplaintsPage();
+    } else if (pageId === 'guide-page') {
+      initGuidePage();
     } else if (pageId === 'hr-page') {
       // 🧑‍💼 HR & Payroll: Leave / Sick Leave / Compensation + العدادات (js/leave.js)
       initHrPage();

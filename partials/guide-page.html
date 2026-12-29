@@ -1,0 +1,37 @@
+<!-- Partial: guide-page.html - Case Guide (added 2026-12-30) - المنطق كله في js/guide.js والكلام بييجي من Apps Script (Guide.gs) -->
+    <div id="guide-page" class="page hidden-page">
+        <div class="container">
+            <style>
+                #guideApp, #guideQuestions { max-width: 760px; margin: 0 auto; padding: 0 16px; color: #1e293b; line-height: 1.55; }
+                #guideApp { padding-bottom: 24px; }
+                #guideApp button { font: inherit; min-height: 44px; cursor: pointer; border-radius: 10px; border: 1.5px solid #cbd5e1; background: #fff; color: #1e293b; padding: 10px 14px; }
+                #guideApp button:hover { background: #fffbe6; border-color: var(--primary-yellow); }
+                #guideApp button:focus-visible { outline: 3px solid #2563eb; outline-offset: 2px; }
+                #guideApp h2 { font-size: 24px; line-height: 1.25; margin: 8px 0; color: var(--dark-navy); }
+                #guideApp h2:focus { outline: none; }
+                #guideApp h3 { font-size: 16px; margin: 20px 0 6px; color: var(--dark-navy); }
+                #guideApp p { margin: 0 0 10px; }
+                #guideApp ol, #guideApp ul { margin: 0; padding-left: 22px; }
+                #guideApp li { margin-bottom: 6px; }
+                .guide-bar { display: flex; gap: 8px; margin-bottom: 12px; }
+                .guide-bar button, .guide-opts button { font-weight: 700 !important; }
+                .guide-trail, .guide-help { color: #475569; font-size: 14px; }
+                .guide-trail { margin-bottom: 10px; }
+                .guide-opts { display: grid; gap: 10px; margin-top: 16px; }
+                .guide-opts button { text-align: left; }
+                .guide-opts small { display: block; font-weight: 400; color: #475569; }
+                .guide-two { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+                .guide-say { background: #fffbe6; border-radius: 12px; padding: 14px 16px; font-size: 17px; }
+                .guide-mail { background: #fff; border: 1.5px solid #cbd5e1; border-radius: 12px; padding: 14px 16px; white-space: pre-line; overflow-wrap: anywhere; margin-bottom: 8px; }
+                .guide-stop { background: #fde8e6; color: #8f1d14; border-radius: 12px; padding: 12px 16px; font-weight: 700; }
+                .guide-flag, #guideQuestions { background: #fff0d9; color: #7a4300; border-radius: 12px; line-height: 1.8; }
+                .guide-flag { padding: 10px 14px; margin-top: 10px; font-size: 15px; }
+                #guideQuestions { padding: 14px 18px; margin-bottom: 24px; }
+                #guideQuestions ol { margin: 0; padding-right: 22px; }
+            </style>
+            <div data-include="partials/sub-page-header.html"></div>
+            <div class="system-title">🧭 Case Guide</div>
+            <div id="guideApp" aria-live="polite"></div>
+            <div id="guideQuestions" lang="ar" dir="rtl" hidden></div>
+        </div>
+    </div>
