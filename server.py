@@ -136,7 +136,24 @@ ADMIN_ONLY = [Depends(require_admin)]
 async def health():
     """مفتوح عمدًا - للـ UptimeRobot، ولمتابعة تجهيز السيرفر بعد أي تشغيل (أعداد بس، مفيهوش أي داتا)."""
     return {"ok": True, "up_seconds": int(time.time() - _SERVER_STARTED_AT),
-            "contract_lists_ready": len(_ready_contracts), "towers": len(_towers_cache["towers"] or [])}
+            "contract_lists_ready": len(_ready_contracts), "towers": len(_towers_cache["towers"] or []),
+            # 🔐 كلمة السر بين السيرفر والشيت مقبولة؟ (true/false، أو null لسه متجربتش) + من كام ثانية آخر تسجيل نجح
+            "sheet_secret_ok": _sheet_log_state["secret_ok"],
+            "last_status_logged_ago": _seconds_ago(_sheet_log_state["status_ok_at"]),
+            "last_calls_logged_ago": _seconds_ago(_sheet_log_state["calls_ok_at"]),
+            "status_logs_waiting": len(_pending_status_logs)}
+
+
+_sheet_log_state = {"secret_ok": None, "status_ok_at": None, "calls_ok_at": None}
+
+
+def _seconds_ago(ts):
+    return None if ts is None else int(time.time() - ts)
+
+
+def _sheet_secret() -> str:
+    """🔐 كلمة السر اللي الـ Apps Script بيتأكد منها إن الطلب جاي من السيرفر نفسه (SYNC_SECRET في Render)."""
+    return os.environ.get("SYNC_SECRET", "")
 
 
 _SERVER_STARTED_AT = time.time()
@@ -1736,13 +1753,16 @@ def _load_pending_status_logs():
 async def _post_status_log(client: httpx.AsyncClient, payload: dict) -> bool:
     """بيبعت سطر واحد ويتأكد إن الـ Apps Script رد بـ success فعلاً (مش صفحة موافقة/خطأ)."""
     try:
-        resp = await client.post(os.environ["GOOGLE_SHEET_API_URL"], json=payload, timeout=30, follow_redirects=True)
+        # كلمة السر بتتحط وقت الإرسال بس، عشان متتخزنش في ملف الطابور على الهارد
+        resp = await client.post(os.environ["GOOGLE_SHEET_API_URL"], json={**payload, "syncSecret": _sheet_secret()},
+                                 timeout=30, follow_redirects=True)
         try:
             body = resp.json()
         except Exception:
             body = None
         if resp.status_code < 400 and isinstance(body, dict) and body.get("status") == "success":
             _mark_apps_script(True)
+            _sheet_log_state["status_ok_at"] = time.time()
             return True
         err = f"HTTP {resp.status_code}: {(resp.text or '')[:120]}"
     except Exception as e:
@@ -1866,7 +1886,7 @@ async def hydrate_status_from_sheet():
     try:
         sheet_url = os.environ["GOOGLE_SHEET_API_URL"]
         async with httpx.AsyncClient(timeout=30, follow_redirects=True) as client:
-            resp = await client.get(sheet_url, params={"action": "todayStatusLog"})
+            resp = await client.get(sheet_url, params={"action": "todayStatusLog", "syncSecret": _sheet_secret()})
             data = resp.json()
 
         if data.get("status") != "success":
@@ -1940,6 +1960,10 @@ async def fetch_day_totals(client: httpx.AsyncClient, sheet_url: str, date_str: 
         timeout=45,  # زودنا شوية (كانت 30) - شيت Call Log بقى أكبر بعد الباكفيل
     )
     data = resp.json()
+    if data.get("status") == "success":
+        _sheet_log_state["secret_ok"] = True
+    elif not _sheet_secret() or "session" in str(data.get("message", "")).lower() or "unauthorized" in str(data.get("message", "")).lower():
+        _sheet_log_state["secret_ok"] = False
     if data.get("status") != "success":
         print(f"❌ allAgentsLoginTotals ({date_str}) مرجعتش success: {data.get('message')}")
         return None, set()
@@ -2251,7 +2275,7 @@ async def queue_call_logger_watcher():
                     sheet_url = os.environ["GOOGLE_SHEET_API_URL"]
                     resp = await client.post(
                         sheet_url,
-                        json={"action": "logQueueCalls", "rows": payload},
+                        json={"action": "logQueueCalls", "rows": payload, "syncSecret": _sheet_secret()},
                         timeout=120,
                         follow_redirects=True,
                     )
@@ -2261,6 +2285,7 @@ async def queue_call_logger_watcher():
                         body = None
                     if isinstance(body, dict) and body.get("status") == "success" and resp.status_code < 400:
                         _call_log_state["last_ok"] = time.time()
+                        _sheet_log_state["calls_ok_at"] = time.time()
                         _mark_apps_script(True)
                     else:
                         _mark_apps_script(False, f"Call Log HTTP {resp.status_code}: {(resp.text or '')[:120]}")
