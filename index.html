@@ -13,9 +13,9 @@
     <meta http-equiv="Pragma" content="no-cache">
     <meta http-equiv="Expires" content="0">
 
-    <link rel="stylesheet" href="./style.css?v=20261229.074419">
+    <link rel="stylesheet" href="./style.css?v=20261229.080223">
     <!-- 🧊 Liquid Glass theme (override layer). لو عايز ترجع الشكل القديم: شيل السطرين اللي تحت (link + script) -->
-    <link rel="stylesheet" href="./glass.css?v=20261229.074419">
+    <link rel="stylesheet" href="./glass.css?v=20261229.080223">
     <script>
         // بيقرر قبل أول رسم لو نقفل البلور (Lite): الاختيار اليدوي "glassMode" أقوى، ولو مفيش بنقرر بالجهاز (ذاكرة <= 4GB أو أنوية <= 2)
         (function () {
@@ -1913,17 +1913,19 @@
                         <select id="cmpTower" class="combo-input" onchange="cmpTowerChanged()"><option value="">-- Select tower --</option></select>
                     </div>
                     <div class="form-group">
-                        <label for="cmpUnit">Unit * <small>(choose or type it)</small></label>
-                        <select id="cmpUnit" class="combo-input" onchange="cmpUnitChanged()"><option value=""></option></select>
-                    </div>
-                    <div id="cmpDuplicate" class="cmp-warning cmp-wide" style="display: none;"></div>
-                    <div class="form-group cmp-wide">
-                        <label>Who is it? <small>(choosing a contract fills the name, type and phone)</small></label>
-                        <input type="hidden" id="cmpContract">
-                        <div id="cmpContracts" class="cmp-contracts"></div>
+                        <div id="cmpContractBox">
+                            <label for="cmpContract">Contract * <small>(type the unit number to find it)</small></label>
+                            <select id="cmpContract" class="combo-input" onchange="cmpContractChanged()"><option value=""></option></select>
+                        </div>
+                        <label class="cmp-check"><input type="checkbox" id="cmpNoContract" onchange="cmpNoContractChanged()"> Not registered / no contract</label>
+                        <div id="cmpNoContractNote" class="cmp-report-hint" role="status"></div>
                         <div id="cmpContractMsg" class="cmp-report-hint" role="status"></div>
                     </div>
-                    <div class="form-group cmp-wide">
+                    <div class="form-group">
+                        <label for="cmpUnit">Unit * <small id="cmpUnitHint">(filled from the contract)</small></label>
+                        <input type="text" id="cmpUnit" class="combo-input" maxlength="60" autocomplete="off" oninput="cmpCheckDuplicate()">
+                    </div>
+                    <div class="form-group">
                         <label for="cmpCallerType">Caller is *</label>
                         <select id="cmpCallerType" class="combo-input" onchange="cmpCallerTypeChanged()">
                             <option value="">-- Select --</option>
@@ -1932,6 +1934,7 @@
                             <option>Not registered</option>
                         </select>
                     </div>
+                    <div id="cmpDuplicate" class="cmp-warning cmp-wide" style="display: none;"></div>
                     <div class="form-group">
                         <label for="cmpCallerName">Caller name <span id="cmpCallerNameMark">*</span></label>
                         <input type="text" id="cmpCallerName" class="combo-input" maxlength="150" autocomplete="off">
@@ -2640,25 +2643,25 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.14.0/html2pdf.bundle.min.js"></script>
 
     <!-- 📜 Main Application Script -->
-    <script src="js/core.js?v=20261229.074419"></script>
-    <script src="js/auth.js?v=20261229.074419"></script>
-    <script src="js/noc.js?v=20261229.074419"></script>
-    <script src="js/break-queue.js?v=20261229.074419"></script>
-    <script src="js/navigation.js?v=20261229.074419"></script>
-    <script src="js/unit-mapping.js?v=20261229.074419"></script>
-    <script src="js/calculator.js?v=20261229.074419"></script>
-    <script src="js/towers.js?v=20261229.074419"></script>
-    <script src="js/tech-schedule.js?v=20261229.074419"></script>
-    <script src="js/leave.js?v=20261229.074419"></script>
-    <script src="js/hr-hours.js?v=20261229.074419"></script>
-    <script src="js/payroll.js?v=20261229.074419"></script>
-    <script src="js/who-spoke.js?v=20261229.074419"></script>
-    <script src="js/roster.js?v=20261229.074419"></script>
-    <script src="js/admin.js?v=20261229.074419"></script>
-    <script src="js/notes.js?v=20261229.074419"></script>
-    <script src="js/complaints.js?v=20261229.074419"></script>
-    <script src="js/cc-pulse.js?v=20261229.074419"></script>
-    <script src="js/glass.js?v=20261229.074419"></script>
-    <script src="js/init.js?v=20261229.074419"></script>
+    <script src="js/core.js?v=20261229.080223"></script>
+    <script src="js/auth.js?v=20261229.080223"></script>
+    <script src="js/noc.js?v=20261229.080223"></script>
+    <script src="js/break-queue.js?v=20261229.080223"></script>
+    <script src="js/navigation.js?v=20261229.080223"></script>
+    <script src="js/unit-mapping.js?v=20261229.080223"></script>
+    <script src="js/calculator.js?v=20261229.080223"></script>
+    <script src="js/towers.js?v=20261229.080223"></script>
+    <script src="js/tech-schedule.js?v=20261229.080223"></script>
+    <script src="js/leave.js?v=20261229.080223"></script>
+    <script src="js/hr-hours.js?v=20261229.080223"></script>
+    <script src="js/payroll.js?v=20261229.080223"></script>
+    <script src="js/who-spoke.js?v=20261229.080223"></script>
+    <script src="js/roster.js?v=20261229.080223"></script>
+    <script src="js/admin.js?v=20261229.080223"></script>
+    <script src="js/notes.js?v=20261229.080223"></script>
+    <script src="js/complaints.js?v=20261229.080223"></script>
+    <script src="js/cc-pulse.js?v=20261229.080223"></script>
+    <script src="js/glass.js?v=20261229.080223"></script>
+    <script src="js/init.js?v=20261229.080223"></script>
 </body>
 </html>
