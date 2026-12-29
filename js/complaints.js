@@ -440,20 +440,45 @@ function cmpLoadTowers() {
     });
 }
 
-// SBD-T1_705-T1 -> T1_705. مش كل الأبراج بتكتب رقم العقد كده، فلو الشكل مختلف بنطلع أقرب رقم يونت بدل ما القايمة تبقى فاضية:
-// ABC-705 -> 705 ، ABC_705-T1 -> 705 ، ABC705 -> ABC705
-// سنشوريان A و B: CST1 / CST2 وبعدها اليونت وبعدها T أو O ورقم، بأي فاصل أو من غير: CST1-101T1 -> 101
-const CMP_CENTURION = /^CST[12][\s\-_\/.]*(.*?[^\s\-_\/.])[\s\-_\/.]*(?:[OT]\d+)?$/i;
+// 🏢 رقم اليونت من رقم العقد. الأشكال دي كلها من لفة على الـ 81 تاور (29 ديسمبر):
+// المعتاد: SBD-T1_705-T1 -> T1_705
+// كود التاور لازق في اليونت: CST1104O1 -> 104 ، DA1001T2 -> 1001 ، LM101AO1 -> 101 (A هنا هي التاور)
+// اللي مش أكيد إنه كود بيفضل زي ما هو: MR14-201O1 -> MR14-201 ، A101-T1 -> A101
+const CMP_GLUED_CODES = new RegExp("^(?:" + [
+  "CST[12]",                                      // Centurion Star A / B
+  "A(?:BR|RB)[12](?=\\d)",                        // Al Reem Bay 1 / 2
+  "DA(?=\\d|RT?\\d)", "AW(?=R?\\d)",             // Al Dana ، Al Wifaq
+  "JU(?=P?\\d)", "MB(?=R?\\d)",                  // Julphar ، Marina Bay
+  "SM[12](?=\\d{3,4}$)",                          // Shams Meera 1 / 2
+  "LM[A-D](?=T?\\d)", "LM(?=TH\\d)",             // Lamar
+  "BGE", "CCT", "CVG", "GBD", "HTA", "OPR", "RBD", "SVT", "SRT", "WBI" // عقود قليلة اتكتبت من غير الشرطة
+].join("|") + ")[\\s\\-_/.]*(?=.)", "i");
 
 function cmpUnitOfContract(contractNo) {
   const no = String(contractNo).trim();
-  const centurion = no.match(CMP_CENTURION);
-  if (centurion) return centurion[1].toUpperCase();
+  const reem = no.match(/^(?:ARB\d)?Reem-ARB\d-(Retail\d+R)/i);
+  if (reem) return reem[1];
+
   const parts = no.split("-");
-  const usual = parts.length >= 3 ? parts.slice(1, -1).join("-").trim() : "";
-  if (usual) return usual;
-  const base = no.replace(/(?:[\s\-_\/]+|(\d))[OT]\d+$/i, "$1");
-  return base.replace(/^[A-Z]+[\s\-_\/]+(?=.*\d)/i, "").trim() || base;
+  if (parts.length >= 3) {
+    const last = parts.pop().trim();
+    const glued = last.match(/^(.*\d[A-D]?)[\s/]*P?[OT]\d+$/i); // RBD-B3-G13T1
+    if (glued) parts.push(glued[1]);
+    else if (/^\d+[A-Z]?$/i.test(last)) parts.push(last);        // EastMang-RTL-G-11 من غير O/T
+    if (!/^\s*\d+\s*$/.test(parts[0])) parts.shift();            // 1-FLT-01-T1: الأول رقم مبنى مش كود
+    const letter = last.match(/^([A-D])[OT]\d+$/i);              // ST-1906- BT3 = يونت 1906 B
+    const unit = parts.join("-").trim() + (letter ? " " + letter[1] : "");
+    if (unit) return unit;
+  }
+
+  const base = no
+    .replace(/(\d|[\s\-_/])[\s\-_/]*P[OT]\d*$/i, "$1")
+    .replace(/(?:[\s\-_/.]+|(\d[\s\-]*[A-D]?))[OT]\d+$/i, "$1")
+    .replace(/[\s\-_/.]+$/, "");
+  const lamar = base.match(/^LM(\d+)[A-D]$/i);
+  if (lamar) return lamar[1];
+  const unit = CMP_GLUED_CODES.test(base) ? base.replace(CMP_GLUED_CODES, "") : base.replace(/^[A-Z]{2,}[\s\-_/]+(?=.*\d)/i, "");
+  return unit || base || no;
 }
 
 // قايمة العقود: بحث برقم اليونت أو العقد، ومرتبة باليونت. value: العقد اللي يفضل متختار
@@ -462,12 +487,12 @@ function cmpFillContracts(value) {
   if (!$el.length) return;
   const wasOpen = $el.data("select2") && $el.data("select2").isOpen();
   const term = wasOpen ? $(".select2-container--open .select2-search__field").val() : "";
-  const list = Array.from(new Set(cmpTowerContracts)).map(no => ({ no, unit: cmpUnitOfContract(no) }))
-    .sort((a, b) => a.unit.localeCompare(b.unit, "en", { numeric: true }) || a.no.localeCompare(b.no, "en", { numeric: true }));
+  const list = Array.from(new Set(cmpTowerContracts)).map(no => ({ no, unit: cmpUnitOfContract(no), previous: cmpPreviousType(no) ? 1 : 0 }))
+    .sort((a, b) => a.unit.localeCompare(b.unit, "en", { numeric: true }) || a.previous - b.previous || a.no.localeCompare(b.no, "en", { numeric: true }));
   cmpFillSelect("cmpContract", [{ value: "", text: "" }].concat(list.map(c => ({ value: c.no, text: c.no }))), {
     placeholder: "Type the unit or contract number",
     matcher: (params, option) => !params.term || !params.term.trim() || (option.id && cmpContractMatches(option.id, params.term)) ? option : null,
-    templateResult: o => o.id ? $("<span>").append($("<b>").text(o.id), $("<small>").text(["Unit " + cmpUnitOfContract(o.id), cmpContractType(o.id)].filter(Boolean).join(", "))).addClass("cmp-contract-option") : o.text,
+    templateResult: o => o.id ? $("<span>").append($("<b>").text(o.id), $("<small>").text(["Unit " + cmpUnitOfContract(o.id), cmpContractLabel(o.id)].filter(Boolean).join(", "))).addClass("cmp-contract-option") : o.text,
     language: { noResults: cmpNoContractText }
   });
   // يونت اتكتبت في خانة البحث: القايمة بتفتح على عقودها
@@ -499,14 +524,29 @@ function cmpNoContractText() {
   return CMP_FULL_CONTRACT.test(typed) ? cmpWrongTower(typed) : `No contract for "${typed}" in this tower. Tick "Not registered / no contract"`;
 }
 
-// آخر رقم العقد: O + رقم = مالك، T + رقم = مستأجر (بفاصل أو لازقين في اليونت)، غير كده الإيجنت يختار
+// PO = مالك سابق ، PT = مستأجر سابق (وساعات مكتوبة O1 (P) أو (P)T). بيرجع O أو T أو فاضي
+function cmpPreviousType(contractNo) {
+  const no = String(contractNo).trim();
+  if (/^AW\s?R?\d+$/i.test(no)) return "T"; // Al Wifaq من غير آخر = مستأجر حسابه اتقفل
+  const end = no.match(/(?:^|[\s\-_/.\d])P([OT])\d*$/i) || no.match(/([OT])\d+\s*\(P\)$/i) || no.match(/\(P\)\s*([OT])\d*$/i);
+  return end ? end[1].toUpperCase() : "";
+}
+
+function cmpContractLabel(contractNo) {
+  const previous = cmpPreviousType(contractNo);
+  return previous ? (previous === "O" ? "Previous owner" : "Previous tenant") : cmpContractType(contractNo);
+}
+
+// آخر رقم العقد: O + رقم = مالك، T + رقم = مستأجر، غير كده الإيجنت يختار
 function cmpContractType(contractNo) {
-  const end = String(contractNo).trim().match(/(?:^|[\s\-_\/.\d])([OT])\d+$/i);
+  const previous = cmpPreviousType(contractNo);
+  if (previous) return previous === "O" ? "Owner" : "Tenant";
+  const end = String(contractNo).trim().match(/(?:^|[\s\-_/.\d]|[\d\s\-][A-D]|Retail\d+R)([OT])\d+$/i);
   return !end ? "" : end[1].toUpperCase() === "O" ? "Owner" : "Tenant";
 }
 
 // رقم عقد كامل مش يونت (CST1104O1)
-const CMP_FULL_CONTRACT = /^[A-Z]{2,}.*\d[\s\-_\/]*[OT]\d+$/i;
+const CMP_FULL_CONTRACT = /^[A-Z]{2,}.*\d[\s\-_/]*[A-DP]?[OT]\d+$/i;
 
 function cmpFindContract(text) {
   const norm = v => v.toUpperCase().replace(/[^A-Z0-9]/g, "");
@@ -1199,11 +1239,10 @@ let cmpTowerCheckRun = 0;
 
 function cmpTowerCheckLine(name, contracts) {
   if (!contracts.length) return `NO CONTRACTS | ${name}`;
-  const usual = no => no.split("-").length >= 3 || CMP_CENTURION.test(no);
-  const pick = list => Array.from(new Set(list)).slice(0, 4).map(no => `${no} -> ${cmpUnitOfContract(no)}`).join(" ; ");
-  const other = contracts.filter(no => !usual(no)), noType = contracts.filter(no => !cmpContractType(no));
-  return [other.length || noType.length ? "CHECK" : "OK", name, `${contracts.length} contracts`, `e.g. ${pick([contracts[0], contracts[contracts.length - 1]])}`,
-    other.length && `${other.length} in another format: ${pick(other)}`, noType.length && `${noType.length} without O/T at the end: ${pick(noType)}`].filter(Boolean).join(" | ");
+  const pick = (list, max) => Array.from(new Set(list)).slice(0, max).map(no => `${no} -> ${cmpUnitOfContract(no)}`).join(" ; ");
+  const noUnit = contracts.filter(no => cmpUnitOfContract(no) === no), noType = contracts.filter(no => !cmpContractType(no));
+  return [noUnit.length || noType.length ? "CHECK" : "OK", name, `${contracts.length} contracts`, `e.g. ${pick([contracts[0], contracts[contracts.length - 1]], 2)}`,
+    noUnit.length && `${noUnit.length} not split: ${pick(noUnit, 12)}`, noType.length && `${noType.length} without O/T: ${pick(noType, 12)}`].filter(Boolean).join(" | ");
 }
 
 async function cmpCheckTowers() {
