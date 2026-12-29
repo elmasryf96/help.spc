@@ -1305,25 +1305,26 @@ async function cmpPullReport(event) {
   event.preventDefault();
   const btn = cmpEl("cmpReportBtn");
   if (btn.disabled) return;
-  const from = cmpEl("cmpReportFrom").value, to = cmpEl("cmpReportTo").value, status = cmpEl("cmpReportStatus").value;
+  const from = cmpEl("cmpReportFrom").value, to = cmpEl("cmpReportTo").value, status = cmpEl("cmpReportStatus").value, which = cmpEl("cmpReportOld").value;
   if (from && to && from > to) { cmpReportMsg("The start date is after the end date", "error"); return; }
   btn.disabled = true;
   cmpReportMsg("Preparing the report...", "info");
   try {
     const res = await cmpGet({ complaints: "report", from, to, status });
     if (!Array.isArray(res.complaints)) throw new Error("The report is not available on the server yet");
-    if (!res.complaints.length) { cmpReportMsg("No complaints match these dates and status", "error"); return; }
+    const list = res.complaints.filter(c => !which || !!c.old === (which === "old"));
+    if (!list.length) { cmpReportMsg("No complaints match these choices", "error"); return; }
     const ExcelJS = await ccpLoadExcelJs_();
-    const blob = new Blob([await cmpReportWorkbook(ExcelJS, res.complaints).xlsx.writeBuffer()], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
+    const blob = new Blob([await cmpReportWorkbook(ExcelJS, list).xlsx.writeBuffer()], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `complaints_${from || to ? `${from || "start"}_to_${to || "today"}` : "all"}${status ? "_" + status.replace(/ /g, "-") : ""}_${new Date(Date.now() + 4 * 3600000).toISOString().slice(0, 10)}.xlsx`;
+    a.download = `complaints_${from || to ? `${from || "start"}_to_${to || "today"}` : "all"}${status ? "_" + status.replace(/ /g, "-") : ""}${which ? "_" + which + "-only" : ""}_${new Date(Date.now() + 4 * 3600000).toISOString().slice(0, 10)}.xlsx`;
     document.body.appendChild(a);
     a.click();
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 60000);
-    cmpReportMsg(`✅ Downloaded, ${res.complaints.length} complaint${res.complaints.length === 1 ? "" : "s"}`, "ok");
+    cmpReportMsg(`✅ Downloaded, ${list.length} complaint${list.length === 1 ? "" : "s"}`, "ok");
   } catch (err) {
     cmpReportMsg(err.message || String(err), "error");
   } finally {
