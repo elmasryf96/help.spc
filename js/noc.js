@@ -114,7 +114,8 @@ function doRefreshNocTowers() {
 
     const originalHtml = btn.innerHTML;
     const previousTower = $("#nocTowerName").val();
-    const previousCount = Object.keys(nocTowersById).length;
+    const previousTowers = nocTowersById;
+    const previousCount = Object.keys(previousTowers).length;
     btn.disabled = true;
     btn.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i>`;
 
@@ -131,6 +132,14 @@ function doRefreshNocTowers() {
             btn.innerHTML = `<i class="fa-solid fa-check"></i> Done`;
             const countLine = document.getElementById("nocTowersCountLine");
             if (countLine) countLine.textContent = summary;
+            // نفس القايمة لفورم الشكاوى، والتاورز الجديدة بتتشيك عقودها
+            cmpSetTowers(newTowers);
+            const added = previousCount ? newTowers.filter(t => !previousTowers[t.id]) : [];
+            if (countLine && added.length) {
+                countLine.style.whiteSpace = "pre-line";
+                countLine.textContent = `${summary}\nChecking the new contracts...`;
+                cmpCheckNewTowers(added).then(lines => { countLine.textContent = [summary].concat(lines).join("\n"); });
+            }
             setTimeout(() => { btn.innerHTML = originalHtml; btn.disabled = false; }, 1500);
         })
         .catch(() => {

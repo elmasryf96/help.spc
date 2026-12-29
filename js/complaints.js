@@ -11,6 +11,7 @@
 let cmpState = cmpEmptyState_();
 let cmpLastSignal = null;
 let cmpReminderToken = null;    // الجلسة اللي ظهرلها التذكير خلاص
+let cmpTowersAt = 0;            // آخر مرة القايمة اتجابت
 let cmpTowers = null;           // [{ id, name }]
 let cmpTowerContracts = [];     // أرقام عقود التاور المختار في الفورم
 let cmpTowerSeq = 0;
@@ -276,7 +277,7 @@ function cmpSwitchTab(tab) {
   cmpEl("cmpSavedCard").style.display = tab === "saved" ? "block" : "none";
   cmpEl("cmpListCard").style.display = lit === "home" && tab !== "home" ? "none" : "block";
   cmpFindTitle();
-  if (tab === "new") cmpSetFormKind();
+  if (tab === "new") { cmpSetFormKind(); cmpLoadTowers(); }
   cmpRenderList();
 }
 
@@ -429,15 +430,52 @@ function cmpFillTowers() {
 
 // التاورات من بورتال الفوترة، ولو واقف بنستخدم أسماء الأبراج من الشيت (واليونت تتكتب بالإيد)
 function cmpLoadTowers() {
-  if (cmpTowers) return;
+  if (Date.now() - cmpTowersAt < 30000) return;
+  cmpTowersAt = Date.now();
   fetch(PYTHON_BACKEND_TOWERS_URL)
     .then(r => { if (!r.ok) throw new Error("towers " + r.status); return r.json(); })
-    .then(data => { if (!(data.towers || []).length) throw new Error("no towers"); cmpTowers = data.towers; cmpFillTowers(); })
+    .then(data => { if (!(data.towers || []).length) throw new Error("no towers"); cmpSetTowers(data.towers); })
     .catch(() => {
+      cmpTowersAt = 0; // المرة الجاية نجرب البورتال تاني
+      if (cmpTowers) return;
       cmpTowers = Object.keys(towersData).sort().map(name => ({ id: "", name }));
       cmpFillTowers();
-      cmpTowers = null; // المرة الجاية نجرب البورتال تاني
+      cmpTowers = null;
     });
+}
+
+// قايمة جديدة (فتح الصفحة، أو زرار Refresh في الـ NOC). لو اتغيرت بنزوّد التاورز من غير ما نمسح اللي الإيجنت كاتبه
+function cmpSetTowers(towers) {
+  const same = cmpTowers && JSON.stringify(cmpTowers) === JSON.stringify(towers);
+  cmpTowersAt = Date.now();
+  if (same) return;
+  const el = cmpEl("cmpTower"), chosen = el.value;
+  cmpTowers = towers;
+  if (!chosen) { cmpFillTowers(); return; }
+  const names = towers.map(t => t.name);
+  if (!names.includes(chosen)) names.push(chosen);
+  cmpFillSelect("cmpTower", [{ value: "", text: "-- Select tower --" }].concat(names.map(n => ({ value: n, text: n }))));
+  $("#cmpTower").val(chosen).trigger("change.select2");
+}
+
+// بعد زرار Refresh في الـ NOC: التاورز الجديدة بس، هل عقودها مفهومة للفورم؟ بيرجّع سطر لكل تاور
+async function cmpCheckNewTowers(towers) {
+  const lines = [];
+  for (const t of towers) {
+    try {
+      const url = `${PYTHON_BACKEND_CONTRACT_NUMBERS_URL}?property_id=${encodeURIComponent(t.id)}`;
+      const r = await fetch(url);
+      if (!r.ok) throw new Error("contracts " + r.status);
+      const contracts = ((await r.json()).contracts || []).map(c => String(c.contract_no).trim()).filter(Boolean);
+      const bad = contracts.filter(no => cmpUnitOfContract(no) === no || !cmpContractType(no));
+      lines.push(!contracts.length ? `⚠️ ${t.name}: no contracts yet, agents will type the unit by hand in complaints`
+        : bad.length ? `⚠️ ${t.name}: complaints can't fully read ${bad.length} of ${contracts.length} contracts, e.g. ${bad.slice(0, 3).join(", ")}`
+        : `✅ ${t.name}: ready in complaints, ${contracts.length} contracts`);
+    } catch (err) {
+      lines.push(`⚠️ ${t.name}: added, but its contracts could not be checked now`);
+    }
+  }
+  return lines;
 }
 
 // 🏢 رقم اليونت من رقم العقد. الأشكال دي كلها من لفة على الـ 81 تاور (29 ديسمبر):
