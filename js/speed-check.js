@@ -79,7 +79,8 @@
     await twice("notes", () => sheet("action=notesList"));
     await twice("payroll", () => sheet("action=compOptions&payroll=1"));
 
-    add("-- server");
+    const health = (await time(`${PYTHON_BACKEND_ORIGIN}/health?t=${Date.now()}`)).data || {};
+    add(`-- server (up ${Math.round((health.up_seconds || 0) / 60)} min, ${health.contract_lists_ready} of ${health.towers} contract lists ready)`);
     await twice("live agent status", () => PYTHON_BACKEND_AGENT_STATUS_URL);
     await twice("towers list", () => PYTHON_BACKEND_TOWERS_URL);
 
@@ -89,13 +90,11 @@
     const samples = [];
     for (let i = 0; i < picks.length; i++) {
       const url = `${PYTHON_BACKEND_CONTRACT_NUMBERS_URL}?property_id=${encodeURIComponent(picks[i].id)}`;
-      const start = performance.now();
       const first = await time(url);
-      const stale = !!(first.data && first.data.stale);
-      if (stale) await time(url + "&fresh=1");
+      const before = await time(url + "&fresh=1");
       const contracts = (first.data && first.data.contracts) || [];
       if (contracts.length) samples.push({ tower: picks[i].name, contract: contracts[Math.floor(contracts.length / 2)].contract_no });
-      add(`tower ${i + 1} (${contracts.length} contracts): ${sec(first.ms)} / ${stale ? sec(performance.now() - start) : "just updated"}${first.ok ? "" : " (failed)"}`);
+      add(`tower ${i + 1} (${contracts.length} contracts): ${sec(first.ms)}${first.data && first.data.ready ? "" : " (was not ready)"} / ${sec(before.ms)}${first.ok && before.ok ? "" : " (failed)"}`);
     }
 
     add("-- customer name after choosing a contract");
