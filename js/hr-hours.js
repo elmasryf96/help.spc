@@ -285,30 +285,47 @@ async function hrLoadHours(force) {
   const agent = admin ? (agentSel ? agentSel.value : "") : ((typeof leaveMyName === "function") ? leaveMyName() : "");
 
   if (!force && hrHoursState.data && hrHoursState.month === month && hrHoursState.agent === agent) { hrRenderHours(); return; }
-  hrHoursState = { month, agent, data: null, loading: true, error: "", detailAgent: "" };
-  box.innerHTML = spcSkeleton(7, { label: `Loading ${agent ? agent + "'s" : "all agents'"} hours for ${month}...` });
+  hrHoursState = { month, agent, data: null, loading: true, error: "", detailAgent: "", updating: false };
+  const kept = force ? null : spcKeptReport(SPC_HOURS_COPY_KEY);
+  if (kept && kept.month === month && kept.agent === agent) { // آخر أرقام محفوظة تظهر فورًا والجديدة في السكة
+    try {
+      hrHoursState.data = hrBuildHours(kept.res, month, agent);
+      hrHoursState.loading = false;
+      hrHoursState.updating = true;
+      hrRenderHours();
+    } catch (e) { hrHoursState = { month, agent, data: null, loading: true, error: "", detailAgent: "", updating: false }; }
+  }
+  if (!hrHoursState.updating) box.innerHTML = spcSkeleton(7, { label: `Loading ${agent ? agent + "'s" : "all agents'"} hours for ${month}...` });
+  const user = localStorage.getItem("loggedInUser");
   try {
     const res = await hrFetchMonth(month, agent);
     if (hrHoursState.month !== month || hrHoursState.agent !== agent) return; // اليوزر غيّر الاختيار في النص
-    const tracking = res.trackingStartDate || null;
-    let summaries;
-    if (agent) {
-      summaries = [hrComputeAgentMonth(agent, month, res.days || [], tracking)];
-    } else {
-      const byName = {};
-      (res.agents || []).forEach(a => { byName[a.name] = a; });
-      summaries = hrRosterAgents(month).map(a => {
-        const s = hrComputeAgentMonth(a.name, month, byName[a.name] ? byName[a.name].days : [], tracking);
-        s.dept = a.dept;
-        return s;
-      });
-    }
-    hrHoursState.data = { summaries, trackingStartDate: tracking };
+    if (user !== localStorage.getItem("loggedInUser")) return; // يوزر تاني دخل والطلب شغال
+    hrHoursState.data = hrBuildHours(res, month, agent);
+    spcKeepReport(SPC_HOURS_COPY_KEY, { month, agent, res });
   } catch (err) {
     hrHoursState.error = err.message || String(err);
   }
   hrHoursState.loading = false;
+  hrHoursState.updating = false;
   hrRenderHours();
+}
+
+function hrBuildHours(res, month, agent) {
+  const tracking = res.trackingStartDate || null;
+  let summaries;
+  if (agent) {
+    summaries = [hrComputeAgentMonth(agent, month, res.days || [], tracking)];
+  } else {
+    const byName = {};
+    (res.agents || []).forEach(a => { byName[a.name] = a; });
+    summaries = hrRosterAgents(month).map(a => {
+      const s = hrComputeAgentMonth(a.name, month, byName[a.name] ? byName[a.name].days : [], tracking);
+      s.dept = a.dept;
+      return s;
+    });
+  }
+  return { summaries, trackingStartDate: tracking };
 }
 
 function hrCard(label, value, sub, tone) {
@@ -437,8 +454,8 @@ function hrRenderHours() {
   if (!hrHoursState.data) { box.innerHTML = ""; return; }
   const list = hrHoursState.data.summaries;
   const tracking = hrHoursState.data.trackingStartDate;
-  const trackNote = tracking && tracking.slice(0, 7) === hrHoursState.month
-    ? `<div class="swap-info" style="margin-bottom:10px;">ℹ️ Login tracking started on <b>${leaveEsc(tracking)}</b> - days before it are not counted.</div>` : "";
+  const trackNote = (hrHoursState.updating ? SPC_UPDATING_NOTE : "") + (tracking && tracking.slice(0, 7) === hrHoursState.month
+    ? `<div class="swap-info" style="margin-bottom:10px;">ℹ️ Login tracking started on <b>${leaveEsc(tracking)}</b> - days before it are not counted.</div>` : "");
 
   if (hrHoursState.agent) {
     const s = list[0];
@@ -455,6 +472,7 @@ function hrRenderHours() {
 // ------------------------------------------------------------
 async function hrExportHours() {
   if (!hrHoursState.data) { alert("Load the hours first."); return; }
+  if (hrHoursState.updating) { alert("The hours are still updating. Please try again in a few seconds."); return; }
   const btn = document.getElementById("hrHoursExportBtn");
   const old = btn ? btn.innerHTML : "";
   if (btn) { btn.disabled = true; btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Exporting...'; }

@@ -245,14 +245,39 @@ function leavePost(payload) {
   }).then(r => r.json());
 }
 
+let leaveListAsked = 0, leaveListShown = 0; // رد قديم اتأخر مايمسحش قايمة أحدث منه
+let leavePreloadAt = 0;
+
+// أول ما البورتال يفتح: قايمة الإجازات بتتجهز في الذاكرة قبل ما صفحة HR تتفتح
+function leavePreload() {
+  if (!leaveToken()) return;
+  leaveLastSignal = null;
+  leavePreloadAt = Date.now();
+  leaveFetchList().then(leaveAfterListRefresh).catch(() => { leavePreloadAt = 0; leaveLastSignal = null; });
+}
+
+function leaveForgetUser() {
+  leaveState = { requests: [], notifications: [], compensations: [], lieuCredits: [], me: "", isAdmin: false, busy: false, loaded: false };
+  leaveUpdateBadges();
+}
+
+function leaveAfterListRefresh() {
+  if (leaveTabVisible()) leaveRenderTab();
+  leaveAfterRosterRefresh();
+  if (typeof renderFullMonthlyTable === "function") renderFullMonthlyTable();
+}
+
 function leaveFetchList() {
-  const token = leaveToken();
+  const token = leaveToken(), asked = ++leaveListAsked;
   if (!token) return Promise.reject(new Error("Not logged in"));
   const url = GOOGLE_SHEET_API_URL + "?action=leaveList&t=" + Date.now() + "&token=" + encodeURIComponent(token);
   return fetch(url, { method: "GET", redirect: "follow" })
     .then(r => r.json())
     .then(res => {
+      if (token !== leaveToken()) return res; // خرج أو يوزر تاني دخل والطلب شغال
       if (!res || res.status !== "success") throw new Error((res && res.message) || "Failed to load leave requests");
+      if (asked < leaveListShown) return res;
+      leaveListShown = asked;
       leaveState.requests = Array.isArray(res.requests) ? res.requests : [];
       leaveState.notifications = Array.isArray(res.notifications) ? res.notifications : [];
       leaveState.compensations = Array.isArray(res.compensations) ? res.compensations : [];
@@ -273,8 +298,7 @@ function leaveOnServerSignal(leaveValue, rosterValue) {
     leaveLastSignal = null;
     leaveLastRosterSignal = null;
     if (leaveState.requests.length || leaveState.notifications.length) {
-      leaveState = { requests: [], notifications: [], compensations: [], lieuCredits: [], me: "", isAdmin: false, busy: false, loaded: false };
-      leaveUpdateBadges();
+      leaveForgetUser();
     }
     return;
   }
@@ -295,13 +319,9 @@ function leaveOnServerSignal(leaveValue, rosterValue) {
   if (v === leaveLastSignal) return;
   const isFirst = (leaveLastSignal === null);
   leaveLastSignal = v;
-  if (isFirst && v === "0") return; // مفيش ولا طلب ولا تعديل اتعمل على السيرفر أصلاً
+  if (isFirst && (v === "0" || spcPreloadCovers(v, leavePreloadAt))) return; // مفيش تغيير بعد التحميل المسبق
 
-  leaveFetchList().then(() => {
-    if (leaveTabVisible()) leaveRenderTab();
-    leaveAfterRosterRefresh();
-    if (typeof renderFullMonthlyTable === "function") renderFullMonthlyTable();
-  }).catch(() => { /* هدوء - هيتعاد مع الإشارة الجاية */ });
+  leaveFetchList().then(leaveAfterListRefresh).catch(() => { /* هدوء - هيتعاد مع الإشارة الجاية */ });
 }
 
 // بعد ما الروستر يتسحب من جديد: نحدّث اللي مش بيتحدث لوحده في core.js

@@ -4,6 +4,7 @@
 // ============================================================
 (function () {
   const ALLOWED = ["114", "11"];
+  const pages = {}; // من لحظة ما الرئيسية فتحت لحد ما بيانات كل صفحة بقت جاهزة
   const marks = { opened: null, data: null, loginClick: null, loginHome: null, loginData: null };
   const allowed = () => ALLOWED.includes(localStorage.getItem("loggedInUser") || "") && !!localStorage.getItem("sessionToken");
   const onHome = () => document.getElementById("home-page").classList.contains("active-page");
@@ -14,6 +15,7 @@
   const startedLoggedIn = allowed();
   document.querySelector("#login-page .btn-login").addEventListener("click", () => {
     marks.loginClick = performance.now(); marks.loginHome = marks.loginData = null;
+    Object.keys(pages).forEach(k => delete pages[k]);
   }, true);
   setInterval(() => {
     const now = performance.now();
@@ -24,6 +26,13 @@
       if (marks.opened === null && onHome()) marks.opened = now;
       if (marks.data === null && spcDataFresh) marks.data = now;
     }
+    const home = marks.loginClick !== null ? marks.loginHome : marks.opened;
+    const ready = {
+      "My Day": () => document.querySelector("#myDayCardContainer .ccp-agent-report-card"),
+      "My Day, new numbers": () => document.querySelector("#myDayCardContainer .ccp-agent-report-card") && !/updating now/.test(document.getElementById("myDayCardContainer").textContent),
+      "complaints": () => cmpState.loaded, "leave": () => leaveState.loaded
+    };
+    if (home !== null) Object.keys(ready).forEach(k => { if (pages[k] === undefined && ready[k]()) pages[k] = now - home; });
     showButton();
   }, 50);
 
@@ -102,6 +111,23 @@
       const r = await time(`${PYTHON_BACKEND_CONTRACT_DETAIL_URL}?tower=${encodeURIComponent(samples[i].tower)}&contract=${encodeURIComponent(samples[i].contract)}`);
       add(`contract ${i + 1}: ${sec(r.ms)}${r.ok ? "" : " (failed)"}`);
     }
+    add("-- month hours tab (first open / opened again)");
+    const hours = async () => {
+      const box = document.getElementById("hrHoursResult"), start = performance.now();
+      hrHoursState.data = null; hrHoursState.month = "";
+      box.innerHTML = "";
+      hrInitHours();
+      while (!hrHoursState.data && !hrHoursState.error && performance.now() - start < 60000) await new Promise(r => setTimeout(r, 20));
+      const shown = performance.now() - start;
+      while (hrHoursState.updating && performance.now() - start < 60000) await new Promise(r => setTimeout(r, 50));
+      return shown;
+    };
+    const kept = !!spcKeptReport(SPC_HOURS_COPY_KEY), h1 = await hours(), h2 = await hours();
+    add(`hours: ${sec(h1)}${kept ? " (had a saved copy)" : ""} / ${sec(h2)}`);
+
+    add("-- ready after Home opened");
+    Object.keys(pages).forEach(k => add(`${k}: ${sec(pages[k])}`));
+
     add("-- opening");
     if (marks.loginHome !== null) add(`login click to Home: ${sec(marks.loginHome - marks.loginClick)}, data ready: ${marks.loginData === null ? "-" : sec(marks.loginData - marks.loginClick)}`);
     else if (marks.opened !== null) add(`page open to Home: ${sec(marks.opened)}, data ready: ${marks.data === null ? "-" : sec(marks.data)}`);
