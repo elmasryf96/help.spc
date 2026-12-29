@@ -3280,6 +3280,7 @@ async function loadMyDayCard(dateStr) {
     ]);
     const data = await statusRes.json();
     const callLogData = await callsRes.json().catch(() => null);
+    if (getMyAgentName() !== agentName) return; // خرج أو يوزر تاني دخل قبل ما الرد يوصل
 
     if (!data || data.status !== "success" || !data.days || !data.days[0]) {
       container.innerHTML = `

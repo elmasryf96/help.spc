@@ -166,28 +166,49 @@ function loadContractsForTower() {
     nocSelect2Refresh($picker, [{ value: "", text: "-- Loading contracts... --" }]);
     if ($ownerPicker.length) nocSelect2Refresh($ownerPicker, [{ value: "", text: "-- Loading contracts... --" }]);
 
-    fetch(`${PYTHON_BACKEND_CONTRACT_NUMBERS_URL}?property_id=${encodeURIComponent(propertyId)}`)
-        .then(r => r.json())
-        .then(data => {
-            const contracts = data.contracts || [];
+    spcLoadContracts(propertyId, (contracts, isUpdate) => {
+        if ($("#nocTowerName").val() !== propertyId) return; // اختار تاور تاني قبل ما الرد يوصل
+        if (isUpdate) {
+            nocUpdateContractOptions($picker, contracts);
+            nocUpdateContractOptions($ownerPicker, contracts);
+            return;
+        }
 
-            const tenantOptions = [{
-                value: "",
-                text: contracts.length ? "-- Select contract (optional) --" : "-- No contracts found for this tower --"
-            }].concat(contracts.map(c => ({ value: c.contract_no, text: c.contract_no })));
-            nocSelect2Refresh($picker, tenantOptions);
+        const tenantOptions = [{
+            value: "",
+            text: contracts.length ? "-- Select contract (optional) --" : "-- No contracts found for this tower --"
+        }].concat(contracts.map(c => ({ value: c.contract_no, text: c.contract_no })));
+        nocSelect2Refresh($picker, tenantOptions);
 
-            if ($ownerPicker.length) {
-                // نفس ليستة العقود، بس أول اختيار هنا "N/A" - ده هو الديفولت لطالما المالك مش محدد عقد
-                const ownerOptions = [{ value: "", text: "N/A" }]
-                    .concat(contracts.map(c => ({ value: c.contract_no, text: c.contract_no })));
-                nocSelect2Refresh($ownerPicker, ownerOptions);
-            }
-        })
-        .catch(() => {
-            nocSelect2Refresh($picker, [{ value: "", text: "-- Failed to load contracts --" }]);
-            if ($ownerPicker.length) nocSelect2Refresh($ownerPicker, [{ value: "", text: "-- Failed to load contracts --" }]);
-        });
+        if ($ownerPicker.length) {
+            // نفس ليستة العقود، بس أول اختيار هنا "N/A" - ده هو الديفولت لطالما المالك مش محدد عقد
+            const ownerOptions = [{ value: "", text: "N/A" }]
+                .concat(contracts.map(c => ({ value: c.contract_no, text: c.contract_no })));
+            nocSelect2Refresh($ownerPicker, ownerOptions);
+        }
+    }).catch(() => {
+        if ($("#nocTowerName").val() !== propertyId) return;
+        nocSelect2Refresh($picker, [{ value: "", text: "-- Failed to load contracts --" }]);
+        if ($ownerPicker.length) nocSelect2Refresh($ownerPicker, [{ value: "", text: "-- Failed to load contracts --" }]);
+    });
+}
+
+// قايمة أحدث وصلت: نضيف العقود الجديدة ونشيل اللي اتلغت من غير ما نلمس اختيار اليوزر أو نقفل البحث
+function nocUpdateContractOptions($sel, contracts) {
+    if (!$sel.length) return;
+    const el = $sel[0], chosen = el.value;
+    const wanted = new Set(contracts.map(c => c.contract_no));
+    const have = new Map();
+    Array.from(el.options).forEach(o => {
+        if (o.value && o.value !== chosen && !wanted.has(o.value)) o.remove();
+        else have.set(o.value, o);
+    });
+    let prev = have.get("");
+    contracts.forEach(c => {
+        const option = have.get(c.contract_no) || new Option(c.contract_no, c.contract_no, false, false);
+        if (!have.has(c.contract_no)) prev.after(option);
+        prev = option;
+    });
 }
 
 function applyContractSelection() {

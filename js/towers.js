@@ -274,6 +274,12 @@ function saveDirectTowerChanges() {
     return;
   }
 
+  // الحفظ بيبعت كل خانات البرج، فلازم تكون آخر نسخة من الشيت وصلت الأول
+  if (!spcDataFresh) {
+    alert("⏳ Still loading the latest tower data. Please check the values and try again in a few seconds.");
+    return;
+  }
+
   const getVal = (id) => {
     const el = document.getElementById(id);
     return el ? el.value.trim() : "";

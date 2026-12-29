@@ -89,6 +89,8 @@ function handleLogin(event) {
       if (submitBtn) { submitBtn.disabled = false; submitBtn.innerText = "Sign In"; }
 
       if (res.status === "success" && res.user) {
+        spcForgetCopy();
+        spcClearShownData();
         localStorage.setItem("loggedInUser", user);
         // مبقاش بنخزن الباسورد نفسه في الجهاز خالص - بدل كده بنخزن توكن جلسة
         // موقّع من السيرفر (sessionToken)، وهو اللي بيتبعت مع أي عملية حساسة
@@ -106,19 +108,10 @@ function handleLogin(event) {
           email: res.user.email || ""
         };
 
-        // اللوجن بقى سريع جدًا، وممكن يخلص قبل ما بيانات الموقع (towers/roster/
-        // schedule/unitMapping) اللي بتتحمل مرة واحدة بس عند فتح الصفحة تكون
-        // وصلت - فبنستنى نفس الـ promise ده (من init.js) الأول عشان مانعملش
-        // طلبين مع بعض. بس بما إن الـ fetch الأول ده (window.initialDataReadyPromise)
-        // كان حصل قبل ما نعرف الـ sessionToken (يعني من غير توكن، وبعد إصلاح
-        // تسريب البيانات هيرجع فاضي من غير توكن صحيح) - لازم نعمل fetch جديد
-        // تاني دلوقتي بعد ما عرفنا التوكن عشان فعلاً نجيب الداتا الحقيقية
-        Promise.resolve(window.initialDataReadyPromise).then(() => fetchAllDataFromGoogleSheet()).finally(() => {
-          updateUserProfileUI();
-          resetInactivityTimer(); // تشغيل مؤقت الخمول عند تسجيل الدخول الناجح
-          navigateTo('home-page');
-          initBreakQueueGlobal(); // ☕ يبدأ يشتغل في الخلفية طول ما هو مسجل دخول
-        });
+        // الهوم بيفتح على طول، وبيانات الشيت بتوصل وراه (core.js)
+        updateUserProfileUI();
+        window.initialDataReadyPromise = spcOpenHome();
+        fetchCcPulseLiveStatus(); // حالة الإيجنتس فورًا بدل ما تستنى دورة الـ 10 ثواني
       } else {
         if (errorMsg) errorMsg.style.display = "block";
       }
@@ -242,6 +235,7 @@ function handleLogout() {
   localStorage.removeItem("userRole");
   localStorage.removeItem("userFullName");
   localStorage.removeItem("userEmail");
+  spcForgetCopy();
   clearSearch();
   clearSchedSearch();
   clearMappingSearch();
@@ -298,6 +292,7 @@ async function checkForceLogoutSignal() {
       localStorage.removeItem("userRole");
       localStorage.removeItem("userFullName");
       localStorage.removeItem("userEmail");
+      spcForgetCopy();
       location.reload();
     }
   } catch (e) {
