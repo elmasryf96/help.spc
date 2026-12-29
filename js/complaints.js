@@ -685,16 +685,13 @@ function cmpTowerChanged() {
   };
   if (!cmpEl("cmpTower").value) return;
   if (!tower || !tower.id) { none("The contracts are not available now"); return; }
-  fetch(`${PYTHON_BACKEND_CONTRACT_NUMBERS_URL}?property_id=${encodeURIComponent(tower.id)}`)
-    .then(r => { if (!r.ok) throw new Error("contracts " + r.status); return r.json(); })
-    .then(data => {
-      if (seq !== cmpTowerSeq) return;
-      cmpTowerContracts = (data.contracts || []).map(c => String(c.contract_no).trim()).filter(Boolean);
-      if (!cmpTowerContracts.length) { none("The billing portal has no contracts for this tower"); return; }
-      cmpFillContracts();
-      if (!cmpEl("cmpNoContract").checked) cmpUseWantedContract();
-    })
-    .catch(() => { if (seq === cmpTowerSeq) none("Could not load the contracts"); });
+  spcLoadContracts(tower.id, (contracts, isUpdate) => {
+    if (seq !== cmpTowerSeq) return;
+    cmpTowerContracts = contracts.map(c => String(c.contract_no).trim()).filter(Boolean);
+    if (!cmpTowerContracts.length) { none("The billing portal has no contracts for this tower"); return; }
+    cmpFillContracts(isUpdate ? cmpEl("cmpContract").value : "");
+    if (!cmpEl("cmpNoContract").checked) cmpUseWantedContract();
+  }).catch(() => { if (seq === cmpTowerSeq) none("Could not load the contracts"); });
 }
 
 function cmpCallerTypeChanged() {

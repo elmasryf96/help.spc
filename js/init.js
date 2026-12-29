@@ -12,21 +12,11 @@ document.addEventListener("DOMContentLoaded", () => {
 
   const loggedUser = localStorage.getItem("loggedInUser");
 
-  // بنستنى بيانات الشيت (الروستر وغيرها) توصل الأول قبل ما نروح للصفحة الرئيسية،
-  // عشان كروت زي "My Day" تلاقي البيانات جاهزة من أول مرة، مش تفتح فاضية
-  //
-  // بنحتفظ بالـ promise ده عالميًا (window.initialDataReadyPromise) عشان أي
-  // مكان تاني محتاج يستنى لحد ما البيانات دي توصل فعلاً يقدر يستخدم نفس
-  // الـ promise من غير ما يعمل fetch تاني - أهم استخدام ليها دلوقتي هو
-  // اللوجن (auth.js) اللي بقى بيتحقق من السيرفر على طول من غير ما يستنى كل
-  // بيانات الموقع، فلو اللوجن حصل بسرعة قبل ما الـ fetch الأول ده يخلص،
-  // لازم يستناها هو كمان قبل ما يفتح الصفحة الرئيسية عشان كروت زي "Active
-  // On Shift Right Now" متلاقيش بيانات الروستر لسه فاضية
-  window.initialDataReadyPromise = fetchAllDataFromGoogleSheet().finally(() => {
-    if (loggedUser) {
-      resetInactivityTimer(); // تفعيل المؤقت فور تحميل الصفحة لو كان مسجل دخول
-      navigateTo('home-page');
-      initBreakQueueGlobal(); // ☕ يبدأ يشتغل في الخلفية طول ما هو مسجل دخول
-    }
-  });
+  // مسجل دخول: الهوم بيفتح فورًا بآخر نسخة محفوظة على الجهاز، والجديدة بتتسحب في الخلفية (core.js).
+  // مش مسجل: مفيش داعي نطلب حاجة، السيرفر مبيرجعش بيانات من غير دخول.
+  window.initialDataReadyPromise = Promise.resolve();
+  if (loggedUser) {
+    spcShowSavedCopy();
+    window.initialDataReadyPromise = spcOpenHome();
+  }
 });

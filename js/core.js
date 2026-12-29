@@ -69,6 +69,7 @@ function autoLogoutUser() {
   localStorage.removeItem("userRole");
   localStorage.removeItem("userFullName");
   localStorage.removeItem("userEmail");
+  spcForgetCopy();
   
   // 2. تنظيف محركات البحث المفتوحة
   clearSearch();
@@ -157,6 +158,199 @@ function parseMonthAndYear(val) {
   return { month: parseInt(str, 10) || 8, year: 2026 };
 }
 
+// ============================================================
+// ⚡ (29 ديسمبر) آخر نسخة من بيانات الشيت محفوظة على الجهاز: البورتال بيفتح بيها فورًا
+// والنسخة الجديدة بتتسحب في الخلفية. النسخة مربوطة باليوزر نفسه، وبتتمسح مع أي خروج
+// (يدوي / خمول / تسجيل خروج للجميع)، ومن غير قايمة اليوزرز.
+// ============================================================
+const SPC_COPY_KEY = "spcSheetCopy";
+let spcDataFresh = false;  // وصلت بيانات حقيقية من الشيت من ساعة فتح الصفحة / الدخول؟
+let spcFirstLoadDone = false; // أول محاولة سحب خلصت (نجحت أو لأ)
+let spcShownCopy = null;   // نص النسخة المحفوظة المعروضة دلوقتي (لحد ما الجديدة توصل)
+
+function spcForgetCopy() {
+  try { localStorage.removeItem(SPC_COPY_KEY); } catch (e) { /* مش مهم */ }
+}
+
+function spcSaveCopy(user, data) {
+  const text = JSON.stringify(Object.assign({}, data, { users: undefined }));
+  try { localStorage.setItem(SPC_COPY_KEY, JSON.stringify({ user, text })); }
+  catch (e) { spcForgetCopy(); } // المساحة خلصت - البورتال يشتغل عادي من غير نسخة
+  return text;
+}
+
+function spcSessionExpired() {
+  try {
+    const part = (localStorage.getItem("sessionToken") || "").split(".")[0].replace(/-/g, "+").replace(/_/g, "/");
+    const exp = Number(JSON.parse(atob(part)).exp);
+    return exp > 0 && exp < Date.now();
+  } catch (e) { return false; } // مش مقروءة - السيرفر هو اللي بيحكم
+}
+
+function spcShowSavedCopy() {
+  try {
+    const copy = JSON.parse(localStorage.getItem(SPC_COPY_KEY) || "null");
+    if (!copy) return false;
+    if (copy.user !== localStorage.getItem("loggedInUser") || spcSessionExpired()) { spcForgetCopy(); return false; }
+    spcApplyAllData(JSON.parse(copy.text));
+    spcShownCopy = copy.text;
+    return true;
+  } catch (e) {
+    spcForgetCopy();
+    return false;
+  }
+}
+
+// يوزر جديد بيدخل من غير ما الصفحة تتفتح من الأول: مفيش حاجة من اللي قبله تفضل ظاهرة
+function spcClearShownData() {
+  spcDataFresh = false;
+  spcFirstLoadDone = false;
+  spcShownCopy = null;
+  towersData = {}; scheduleData = []; rosterData = []; dynamicUnitMapping = []; dynamicUsers = {};
+  populateDatalist();
+  const myDay = document.getElementById("myDayCardContainer");
+  if (myDay) myDay.innerHTML = "";
+  myDayCardCurrentDate = null;
+}
+
+// بيفتح الهوم فورًا ويسحب بيانات الشيت وراه
+function spcOpenHome() {
+  resetInactivityTimer();
+  navigateTo('home-page');
+  initBreakQueueGlobal(); // ☕ يبدأ يشتغل في الخلفية طول ما هو مسجل دخول
+  return spcLoadFreshData();
+}
+
+function spcLoadFreshData(triesLeft = 4) {
+  const user = localStorage.getItem("loggedInUser");
+  return fetchAllDataFromGoogleSheet().then(changed => {
+    if (localStorage.getItem("loggedInUser") !== user) return;
+    spcFirstLoadDone = true;
+    if (!spcDataFresh && triesLeft > 0) { // الشيت مردش: نحاول تاني بدل ما نسيب نسخة قديمة أو صفحة فاضية
+      setTimeout(() => {
+        if (user && !spcDataFresh && localStorage.getItem("loggedInUser") === user) spcLoadFreshData(triesLeft - 1);
+      }, 15000);
+      return;
+    }
+    if (changed) spcRefreshOpenPage();
+  });
+}
+
+// الصفحات اللي بتترسم مرة واحدة وقت فتحها، لو اليوزر سبق البيانات ودخل عليها
+function spcRefreshOpenPage() {
+  const page = document.querySelector(".active-page");
+  const id = page ? page.id : "";
+  if (id === "home-page") {
+    updateDashboardLiveWidget();
+    loadMyDayCard(myDayCardCurrentDate);
+  } else if (id === "admin-page") {
+    renderAdminAgentsTable(document.getElementById("adminAgentSearchInput")?.value || "");
+  } else if (id === "hr-page") {
+    if (hrCurrentTab === "hours" || hrCurrentTab === "payroll") hrSwitchTab(hrCurrentTab);
+    else leaveAfterRosterRefresh();
+  } else if (id === "roster-page") {
+    leaveAfterRosterRefresh();
+  }
+}
+
+function spcApplyAllData(data) {
+  if (data.users && typeof data.users === "object") {
+    dynamicUsers = data.users;
+  }
+
+  if (data.towers && typeof data.towers === "object") {
+    towersData = data.towers;
+    populateDatalist();
+    handleSelection();
+    if (document.getElementById("admin-page") && !document.getElementById("admin-page").classList.contains("hidden-page")) {
+      renderAdminTable();
+    }
+  }
+
+  let rawRoster = data.roster || data.Roster || data.ROSTER || data.rosters;
+  if (rawRoster) {
+    if (!Array.isArray(rawRoster) && typeof rawRoster === "object") {
+      rawRoster = Object.values(rawRoster);
+    }
+
+    if (Array.isArray(rawRoster) && rawRoster.length > 0) {
+      rosterData = rawRoster.map(agent => {
+        let parsedDate = parseMonthAndYear(agent.month);
+        return {
+          name: agent.name || agent.Name || agent.Agent || agent.agent || "Unknown",
+          dept: agent.dept || agent.Dept || agent.Department || agent.department || "Calls",
+          lang: agent.lang || agent.Lang || agent.Language || agent.language || "Ara",
+          month: parsedDate.month,
+          year: parsedDate.year,
+          schedule: agent.schedule || agent.Schedule || agent.days || agent.Days || {}
+        };
+      });
+
+      populateAgentDropdown();
+      renderRosterView();
+      renderFullMonthlyTable();
+      updateDashboardLiveWidget();
+    }
+  }
+
+  let rawSchedule = data.schedule || data.Schedule || data.SCHEDULE;
+  if (rawSchedule && Array.isArray(rawSchedule)) {
+    let parsedSchedule = [];
+
+    if (rawSchedule.length > 0 && rawSchedule[0].day && Array.isArray(rawSchedule[0].buildings)) {
+      parsedSchedule = rawSchedule;
+    } else {
+      const groupedMap = {};
+
+      rawSchedule.forEach(row => {
+        Object.keys(row).forEach(dayKey => {
+          const cleanDay = String(dayKey).trim();
+          const building = String(row[dayKey]).trim();
+
+          if (building && building !== "null" && building !== "" && cleanDay && cleanDay.toLowerCase() !== "null") {
+            if (!groupedMap[cleanDay]) {
+              groupedMap[cleanDay] = [];
+            }
+            if (!groupedMap[cleanDay].includes(building)) {
+              groupedMap[cleanDay].push(building);
+            }
+          }
+        });
+      });
+
+      parsedSchedule = Object.keys(groupedMap).map(day => ({
+        day: day,
+        buildings: groupedMap[day]
+      }));
+    }
+
+    scheduleData = parsedSchedule;
+  }
+
+  if (data.unitMapping && Array.isArray(data.unitMapping)) {
+    dynamicUnitMapping = data.unitMapping;
+    renderUnitMappingTable();
+  }
+
+  renderScheduleCards(document.getElementById("schedSearchInput")?.value || "");
+}
+
+// 📋 عقود تاور من السيرفر: القايمة الجاهزة بتوصل فورًا، ولو قديمة بنسأل عن الجديدة في
+// الخلفية ونبلّغ onList تاني بس لو اتغيرت. onList(contracts, isUpdate)
+function spcLoadContracts(propertyId, onList) {
+  const url = `${PYTHON_BACKEND_CONTRACT_NUMBERS_URL}?property_id=${encodeURIComponent(propertyId)}`;
+  const read = u => fetch(u).then(r => { if (!r.ok) throw new Error("contracts " + r.status); return r.json(); });
+  return read(url).then(first => {
+    const list = first.contracts || [];
+    onList(list, false);
+    if (!first.stale) return;
+    read(url + "&fresh=1").then(second => {
+      const fresh = second.contracts || [];
+      if (fresh.length && JSON.stringify(fresh) !== JSON.stringify(list)) onList(fresh, true);
+    }).catch(() => { /* القايمة الجاهزة لسه شغالة */ });
+  });
+}
+
 function fetchAllDataFromGoogleSheet() {
   // 🔐 من غير session token صحيح، الـ Apps Script بقى بيرفض الطلب ومبيرجعش
   // أي داتا حقيقية (شوف الشرح في Code.gs's doGet) - التوكن ده هو نفسه اللي
@@ -164,6 +358,7 @@ function fetchAllDataFromGoogleSheet() {
   // فاضي)، الطلب هيرجع رد error بسيط وكل الحقول (towers/roster/...) هتفضل
   // فاضية زي ما هي - الصفحة مش هتتكسر، بس مش هتشوف أي داتا لحد ما يسجل دخول
   const sessionToken = localStorage.getItem("sessionToken") || "";
+  const requestedBy = localStorage.getItem("loggedInUser") || "";
   const nocacheUrl = GOOGLE_SHEET_API_URL + "?t=" + new Date().getTime() + "&token=" + encodeURIComponent(sessionToken);
 
   return fetch(nocacheUrl, { 
@@ -173,89 +368,28 @@ function fetchAllDataFromGoogleSheet() {
       'Accept': 'application/json'
     }
   })
-    .then(response => response.json())
+    .then(response => { if (!response.ok) throw new Error("sheet " + response.status); return response.json(); })
     .then(data => {
-      if (data.users && typeof data.users === "object") {
-        dynamicUsers = data.users;
+      // الرد وصل بعد ما اليوزر خرج أو يوزر تاني دخل - مش بتاعه، بنتجاهله
+      if ((localStorage.getItem("loggedInUser") || "") !== requestedBy) return;
+
+      const accepted = !!(data.towers && typeof data.towers === "object");
+      if (requestedBy && accepted) {
+        const text = spcSaveCopy(requestedBy, data);
+        // نفس النسخة المعروضة بالظبط - مفيش داعي نعيد رسم الصفحة تحت إيد اليوزر
+        const unchanged = !spcDataFresh && spcShownCopy === text;
+        spcDataFresh = true;
+        spcShownCopy = null;
+        if (unchanged) return false;
+      } else if (spcShownCopy !== null) {
+        // السيرفر رفض الجلسة: النسخة المحفوظة ماينفعش تفضل معروضة
+        spcForgetCopy();
+        location.reload();
+        return;
       }
-
-      if (data.towers && typeof data.towers === "object") {
-        towersData = data.towers;
-        populateDatalist();
-        handleSelection();
-        if (document.getElementById("admin-page") && !document.getElementById("admin-page").classList.contains("hidden-page")) {
-          renderAdminTable();
-        }
-      }
-
-      let rawRoster = data.roster || data.Roster || data.ROSTER || data.rosters;
-      if (rawRoster) {
-        if (!Array.isArray(rawRoster) && typeof rawRoster === "object") {
-          rawRoster = Object.values(rawRoster);
-        }
-
-        if (Array.isArray(rawRoster) && rawRoster.length > 0) {
-          rosterData = rawRoster.map(agent => {
-            let parsedDate = parseMonthAndYear(agent.month);
-            return {
-              name: agent.name || agent.Name || agent.Agent || agent.agent || "Unknown",
-              dept: agent.dept || agent.Dept || agent.Department || agent.department || "Calls",
-              lang: agent.lang || agent.Lang || agent.Language || agent.language || "Ara",
-              month: parsedDate.month,
-              year: parsedDate.year,
-              schedule: agent.schedule || agent.Schedule || agent.days || agent.Days || {}
-            };
-          });
-
-          populateAgentDropdown();
-          renderRosterView();
-          renderFullMonthlyTable();
-          updateDashboardLiveWidget();
-        }
-      }
-
-      let rawSchedule = data.schedule || data.Schedule || data.SCHEDULE;
-      if (rawSchedule && Array.isArray(rawSchedule)) {
-        let parsedSchedule = [];
-
-        if (rawSchedule.length > 0 && rawSchedule[0].day && Array.isArray(rawSchedule[0].buildings)) {
-          parsedSchedule = rawSchedule;
-        } else {
-          const groupedMap = {};
-
-          rawSchedule.forEach(row => {
-            Object.keys(row).forEach(dayKey => {
-              const cleanDay = String(dayKey).trim();
-              const building = String(row[dayKey]).trim();
-
-              if (building && building !== "null" && building !== "" && cleanDay && cleanDay.toLowerCase() !== "null") {
-                if (!groupedMap[cleanDay]) {
-                  groupedMap[cleanDay] = [];
-                }
-                if (!groupedMap[cleanDay].includes(building)) {
-                  groupedMap[cleanDay].push(building);
-                }
-              }
-            });
-          });
-
-          parsedSchedule = Object.keys(groupedMap).map(day => ({
-            day: day,
-            buildings: groupedMap[day]
-          }));
-        }
-
-        scheduleData = parsedSchedule;
-      }
-
-      if (data.unitMapping && Array.isArray(data.unitMapping)) {
-        dynamicUnitMapping = data.unitMapping;
-        renderUnitMappingTable();
-      }
-
-      renderScheduleCards(document.getElementById("schedSearchInput")?.value || "");
-
+      spcApplyAllData(data);
       console.log("✅ Google Sheet Live Synchronization Complete!");
+      return true; // فيه جديد اترسم
     })
     .catch(err => {
       console.error("❌ Failed to fetch Google Sheet data:", err);

@@ -488,7 +488,13 @@ async def _get_shared_browser():
 # ============================================================
 
 _portal_session_cache = {"cookie": None, "obtained_at": 0}
-PORTAL_SESSION_MAX_AGE_SECONDS = 15 * 60  # نجدد الجلسة تلقائي كل 15 دقيقة كحد أقصى
+# (29 ديسمبر) الجلسة بتفضل شغالة لحد ما البورتال نفسه يرفضها. قبل كده كنا بنرميها كل 15 دقيقة،
+# فأول اختيار تاور بعد كل فترة سكون كان بيستنى لوجين كامل بالمتصفح.
+PORTAL_SESSION_OLD_SECONDS = 15 * 60  # بعدها، أي رد فاضي أو غريب بنتأكد منه بلوجين جديد
+
+
+def _portal_session_is_old() -> bool:
+    return time.time() - _portal_session_cache["obtained_at"] > PORTAL_SESSION_OLD_SECONDS
 
 
 _portal_login_lock = asyncio.Lock()
@@ -499,11 +505,7 @@ async def get_portal_session_cookie(force_refresh: bool = False) -> str:
     بياخدوا نفس الجلسة - قبل كده كل طلب كان بيفتح صفحة لوجين لوحده (رامات على الفاضي)."""
     requested_at = time.time()
     async with _portal_login_lock:
-        now = time.time()
-        fresh = (
-            _portal_session_cache["cookie"]
-            and now - _portal_session_cache["obtained_at"] < PORTAL_SESSION_MAX_AGE_SECONDS
-        )
+        fresh = _portal_session_cache["cookie"]
         # force_refresh: لو حد تاني جدد الجلسة بعد ما الطلب ده وصل، نستخدمها بدل لوجين تاني
         if fresh and (not force_refresh or _portal_session_cache["obtained_at"] >= requested_at):
             return _portal_session_cache["cookie"]
@@ -589,7 +591,9 @@ async def portal_authenticated_request(
         else:
             resp = await client.get(url, params=params, headers={"Cookie": cookie})
 
-    session_expired = "Account/Login" in str(resp.url) or 'id="form-login"' in resp.text
+    session_expired = (
+        resp.status_code in (401, 403) or "Account/Login" in str(resp.url) or 'id="form-login"' in resp.text
+    )
     if session_expired:
         if retry:
             await get_portal_session_cookie(force_refresh=True)
@@ -630,6 +634,56 @@ async def fetch_contract_numbers(property_id: str) -> list:
             continue
         contracts.append({"id": value, "contract_no": text})
     return contracts
+
+
+# ⚡ (29 ديسمبر) قايمة عقود كل تاور جاهزة في الذاكرة: الموظف بياخدها فورًا وإحنا بنجيب الجديدة وراه.
+# بتتخزن نص JSON مضغوط الحجم مش قوايم بايثون (رامات السيرفر 512MB).
+_ready_contracts = {}        # property_id -> {"at", "count", "json"}
+_ready_contracts_tasks = {}  # property_id -> طلب شغال دلوقتي (كذا موظف على نفس التاور = طلب واحد للبورتال)
+READY_CONTRACTS_FRESH_SECONDS = 60
+
+
+async def _load_contracts_now(property_id: str) -> dict:
+    contracts = await fetch_contract_numbers(property_id)
+    if not contracts and _portal_session_is_old():
+        await get_portal_session_cookie(force_refresh=True)
+        contracts = await fetch_contract_numbers(property_id)
+    entry = {"at": time.time(), "count": len(contracts), "json": json.dumps(contracts, ensure_ascii=False, separators=(",", ":"))}
+    if contracts:
+        _ready_contracts[property_id] = entry
+        return entry
+    return _ready_contracts.get(property_id) or entry  # رد فاضي ميمسحش قايمة سليمة
+
+
+def _refresh_ready_contracts(property_id: str) -> asyncio.Task:
+    task = _ready_contracts_tasks.get(property_id)
+    if task is None:
+        task = asyncio.create_task(_load_contracts_now(property_id))
+        _ready_contracts_tasks[property_id] = task
+
+        def _done(t):
+            _ready_contracts_tasks.pop(property_id, None)
+            if not t.cancelled() and t.exception():
+                print(f"⚠️ تحديث عقود التاور {property_id} فشل: {t.exception()}")
+
+        task.add_done_callback(_done)
+    return task
+
+
+async def _prepare_all_contracts_once():
+    """مرة واحدة بعد تشغيل السيرفر: أرقام عقود كل تاور، واحد واحد وبطلبات HTTP خفيفة (من غير متصفح).
+    مش لوب، ومش بيشتغل وقت تحويل PDF. اللي ميلحقش بيتجاب عادي أول ما حد يختاره."""
+    await asyncio.sleep(30)
+    for t in list(_towers_cache["towers"] or []):
+        while _pdf_lock.locked():
+            await asyncio.sleep(2)
+        if t["id"] not in _ready_contracts:
+            try:
+                await asyncio.shield(_refresh_ready_contracts(t["id"]))
+            except Exception:
+                pass
+            await asyncio.sleep(1)
+    print(f"✅ عقود {len(_ready_contracts)} تاور جاهزة")
 
 
 def parse_contracts_from_html(html: str) -> list:
@@ -800,6 +854,7 @@ async def _warm_portal_once():
     try:
         await get_portal_session_cookie()
         await _refresh_towers_cache_if_stale()
+        await _prepare_all_contracts_once()
     except Exception as e:
         print(f"⚠️ Portal warm-up (مرة واحدة) فشل - هيتعمل عند أول طلب: {e}")
 
@@ -813,11 +868,23 @@ async def _start_background_tasks():
 
 
 @app.get("/api/contract-numbers", dependencies=USER_ONLY)
-async def api_contract_numbers(property_id: str):
-    """بيرجع كل أرقام العقود (من غير حد أقصى) لتاور معين، عشان قايمة البحث القابلة للكتابة فيها."""
-    contracts = await fetch_contract_numbers(property_id)
+async def api_contract_numbers(property_id: str, fresh: bool = False):
+    """بيرجع كل أرقام العقود (من غير حد أقصى) لتاور معين، عشان قايمة البحث القابلة للكتابة فيها.
+    القايمة الجاهزة بترجع فورًا، ولو عدّى عليها دقيقة بنحدّثها في الخلفية ونرجّع stale=true،
+    والصفحة ساعتها بتسأل تاني بـ fresh=1 عشان تستلم الجديدة."""
+    entry = _ready_contracts.get(property_id)
+    stale = bool(entry) and time.time() - entry["at"] > READY_CONTRACTS_FRESH_SECONDS
+    if entry is None or stale:
+        task = _refresh_ready_contracts(property_id)
+        if entry is None or fresh:
+            try:
+                entry, stale = await asyncio.shield(task), False
+            except Exception:
+                if entry is None:
+                    raise
     # _prewarm_tower_in_background(property_id)  # اتوقف: بحث الفورم مش محتاجه
-    return {"property_id": property_id, "count": len(contracts), "contracts": contracts}
+    head = json.dumps({"property_id": property_id, "count": entry["count"], "stale": stale})
+    return Response(f'{head[:-1]}, "contracts": {entry["json"]}}}', media_type="application/json")
 
 
 # كاش لعقود كل برج اتقلّبت صفحاتها - البورتال بيتجاهل فلتر "Contract" في الـ URL وبيرجّع
@@ -1098,7 +1165,9 @@ async def api_contract_detail(tower: str, contract: str):
             match = dict(match, unit_no=derived.strip(), unit_source="derived-from-contract")
         return match
 
-    # 2) احتياطي: تقليب صفحات البرج
+    # 2) احتياطي: تقليب صفحات البرج (وبجلسة جديدة لو القديمة عدّى عليها وقت - ممكن تكون هي السبب)
+    if _portal_session_is_old():
+        await get_portal_session_cookie(force_refresh=True)
     entry = _get_tower_entry(slug)
 
     # عقد جديد اتضاف بعد ما الكاش اتملى: لو مش لاقيينه وآخر مسح كامل عدّى عليه 30 ثانية،

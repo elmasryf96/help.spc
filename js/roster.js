@@ -72,6 +72,13 @@ function updateDashboardLiveWidget() {
   const container = document.getElementById("homeActiveAgentsGrid");
   if (!container) return;
 
+  // أول ثواني بعد الفتح: من غير الروستر أو حالة 3CX كل الناس هتطلع غايبة أو في فريق غلط
+  const waiting = !ccPulseAgentsCacheFetchedAtMs || (!rosterData.length && !spcFirstLoadDone);
+  if (waiting && localStorage.getItem("loggedInUser")) {
+    container.innerHTML = `<div style="padding:14px; color:#64748b; font-size:13px;"><i class="fa-solid fa-spinner fa-spin"></i> Loading the team...</div>`;
+    return;
+  }
+
   // بنحفظ مكان السكرول الحالي لكل صندوق قبل ما نعيد بناء الـ HTML كله من الصفر
   // (الويدجت بيتبني تاني كل ثانية عشان العدادات تفضل تعد لايف)
   const savedScrollPositions = {};
