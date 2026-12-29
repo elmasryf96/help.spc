@@ -168,8 +168,35 @@ let spcDataFresh = false;  // وصلت بيانات حقيقية من الشيت
 let spcFirstLoadDone = false; // أول محاولة سحب خلصت (نجحت أو لأ)
 let spcShownCopy = null;   // نص النسخة المحفوظة المعروضة دلوقتي (لحد ما الجديدة توصل)
 
+const SPC_MYDAY_COPY_KEY = "spcMyDayCopy";
+const SPC_HOURS_COPY_KEY = "spcHoursCopy";
+
 function spcForgetCopy() {
-  try { localStorage.removeItem(SPC_COPY_KEY); } catch (e) { /* مش مهم */ }
+  [SPC_COPY_KEY, SPC_MYDAY_COPY_KEY, SPC_HOURS_COPY_KEY].forEach(key => {
+    try { localStorage.removeItem(key); } catch (e) { /* مش مهم */ }
+  });
+}
+
+// نسخ صغيرة لتقرير واحد (My Day / الساعات): أرقام وقت بس. الشكاوى والإجازات مابتتخزنش على الجهاز أبدًا
+function spcKeepReport(key, report) {
+  try { localStorage.setItem(key, JSON.stringify(Object.assign({ user: localStorage.getItem("loggedInUser") }, report))); }
+  catch (e) { try { localStorage.removeItem(key); } catch (e2) { /* مش مهم */ } }
+}
+
+function spcKeptReport(key) {
+  try {
+    const report = JSON.parse(localStorage.getItem(key) || "null");
+    return report && report.user === localStorage.getItem("loggedInUser") && !spcSessionExpired() ? report : null;
+  } catch (e) { return null; }
+}
+
+const SPC_UPDATING_NOTE = `<div style="font-size:12px;color:#92400e;margin:4px 0 10px;"><i class="fa-solid fa-spinner fa-spin"></i> Last saved numbers, updating now...</div>`;
+
+// الإشارة (وقت آخر تغيير) أقدم بوضوح من بداية التحميل المسبق؟ يبقى التحميل ده شايف التغيير ومفيش داعي نعيده.
+// 5 دقايق فرق احتياطي لاختلاف ساعة الجهاز عن السيرفر، وأي شك = نحمّل تاني
+function spcPreloadCovers(signal, startedAt) {
+  const changedAt = Number(signal);
+  return startedAt > 0 && (changedAt === 0 || changedAt > 1e12) && changedAt < startedAt - 5 * 60000;
 }
 
 function spcSaveCopy(user, data) {
@@ -206,6 +233,7 @@ function spcClearShownData() {
   spcDataFresh = false;
   spcFirstLoadDone = false;
   spcShownCopy = null;
+  leaveForgetUser();
   towersData = {}; scheduleData = []; rosterData = []; dynamicUnitMapping = []; dynamicUsers = {};
   populateDatalist();
   const myDay = document.getElementById("myDayCardContainer");
@@ -218,6 +246,8 @@ function spcOpenHome() {
   resetInactivityTimer();
   navigateTo('home-page');
   initBreakQueueGlobal(); // ☕ يبدأ يشتغل في الخلفية طول ما هو مسجل دخول
+  cmpPreload();   // الشكاوى والإجازات بتتجهز من دلوقتي، قبل ما اليوزر يفتح صفحتها
+  leavePreload();
   return spcLoadFreshData();
 }
 
@@ -246,6 +276,7 @@ function spcRefreshOpenPage() {
   } else if (id === "admin-page") {
     renderAdminAgentsTable(document.getElementById("adminAgentSearchInput")?.value || "");
   } else if (id === "hr-page") {
+    if (hrCurrentTab === "hours") hrHoursState.data = null; // الروستر اتغير، الحسبة تتعاد
     if (hrCurrentTab === "hours" || hrCurrentTab === "payroll") hrSwitchTab(hrCurrentTab);
     else leaveAfterRosterRefresh();
   } else if (id === "roster-page") {

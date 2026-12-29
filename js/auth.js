@@ -111,6 +111,7 @@ function handleLogin(event) {
         // الهوم بيفتح على طول، وبيانات الشيت بتوصل وراه (core.js)
         updateUserProfileUI();
         window.initialDataReadyPromise = spcOpenHome();
+        checkForceLogoutSignal(); // التنبيهات والنوتس من غير ما تستنى دورة الـ 15 ثانية
         fetchCcPulseLiveStatus(); // حالة الإيجنتس فورًا بدل ما تستنى دورة الـ 10 ثواني
       } else {
         if (errorMsg) errorMsg.style.display = "block";

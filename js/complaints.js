@@ -86,11 +86,16 @@ function cmpPost(payload) {
 // ------------------------------------------------------------
 // 🌐 القايمة + الإشارة (مفيش Polling جديد: نفس طلب checkForceLogout اللي auth.js بيعمله كل 15 ثانية)
 // ------------------------------------------------------------
+let cmpListAsked = 0, cmpListShown = 0; // رد قديم اتأخر مايمسحش قايمة أحدث منه (زي شكوى لسه متسجلة)
+let cmpPreloadAt = 0;
+
 function cmpFetchList() {
-  const token = cmpToken();
+  const token = cmpToken(), asked = ++cmpListAsked;
   return cmpGet({ complaints: "list" }).then(res => {
     if (token !== cmpToken()) return; // خرج أو يوزر تاني دخل والطلب شغال
+    if (asked < cmpListShown) return;
     if (!Array.isArray(res.complaints)) { const e = new Error("The complaint tracker is not set up on the server yet"); e.notReady = true; throw e; }
+    cmpListShown = asked;
     const before = cmpState.loaded ? cmpState : null;
     const after = Object.assign({}, cmpState, {
       complaints: res.complaints, closedMine: res.closedMine || [], recalled: res.recalled || [], canManage: !!res.canManage,
@@ -123,6 +128,15 @@ function cmpAfterChange() {
   notesUpdateBell();
 }
 
+// أول ما البورتال يفتح، من غير ما نستنى الإشارة. في الذاكرة بس
+function cmpPreload() {
+  if (!cmpUser() || !cmpToken()) return;
+  if (cmpState.owner && cmpState.owner !== cmpUser()) complaintsClearAll();
+  cmpLastSignal = null;
+  cmpPreloadAt = Date.now();
+  cmpFetchList().catch(e => { cmpPreloadAt = 0; if (!e.notReady) cmpLastSignal = null; });
+}
+
 function complaintsOnServerSignal(value) {
   if (!cmpUser() || !cmpToken()) {
     if (cmpState.loaded || cmpLastSignal !== null) complaintsClearAll();
@@ -131,7 +145,9 @@ function complaintsOnServerSignal(value) {
   if (cmpState.owner && cmpState.owner !== cmpUser()) complaintsClearAll();
   const v = String(value === undefined || value === null ? "0" : value);
   if (v === cmpLastSignal) return;
+  const covered = cmpLastSignal === null && spcPreloadCovers(v, cmpPreloadAt);
   cmpLastSignal = v;
+  if (covered) return;
   cmpFetchList().catch(e => { if (!e.notReady) cmpLastSignal = null; }); // null = نحاول تاني مع الإشارة الجاية
 }
 

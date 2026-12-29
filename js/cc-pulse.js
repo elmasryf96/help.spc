@@ -3269,6 +3269,31 @@ async function loadMyDayCard(dateStr) {
         value="${targetDateStr}" max="${todayStr}" onchange="loadMyDayCard(this.value)">
     </div>`;
 
+  const show = (data, callLogData, note) => {
+    const callStats = (callLogData && callLogData.status === "success") ? callLogData.data : null;
+    // نفس دالة تقرير الأدمن لليوم الواحد بالظبط - عشان الإيجنت يشوف كل التفاصيل اللي الأدمن شايفها
+    const dayHtml = buildCcPulseAgentDayHtml(agentName, data.days[0], callStats, data.trackingStartDate, { liveIds: false });
+
+    container.innerHTML = `
+      <div class="ccp-agent-report-card" style="margin-bottom: 16px; text-align: left;">
+        <div class="ccp-agent-report-header">
+          <span class="ccp-total-name">👋 My Day — ${agentName}</span>
+        </div>
+        ${dateBarHtml}
+        ${note}
+        ${typeof payrollMyDayHtml === "function" ? payrollMyDayHtml(agentName, targetDateStr, data.days[0], data.trackingStartDate) : ""}
+        ${dayHtml}
+      </div>`;
+  };
+
+  // أول ما الصفحة تفتح: آخر أرقام النهاردة تظهر فورًا والجديدة في السكة
+  if (!container.innerHTML.trim()) {
+    const kept = spcKeptReport(SPC_MYDAY_COPY_KEY);
+    if (kept && kept.agent === agentName && kept.date === targetDateStr) {
+      try { show(kept.data, kept.calls, SPC_UPDATING_NOTE); } catch (e) { container.innerHTML = ""; }
+    }
+  }
+
   try {
     const ccpToken = localStorage.getItem("sessionToken") || ""; // 🔐 لازم لـ doGet بعد إصلاح تسريب البيانات
     const statusParams = new URLSearchParams({ action: "agentStatusReport", mode: "day", date: targetDateStr, name: agentName, token: ccpToken });
@@ -3281,6 +3306,7 @@ async function loadMyDayCard(dateStr) {
     const data = await statusRes.json();
     const callLogData = await callsRes.json().catch(() => null);
     if (getMyAgentName() !== agentName) return; // خرج أو يوزر تاني دخل قبل ما الرد يوصل
+    if (myDayCardCurrentDate !== targetDateStr) return; // اختار يوم تاني قبل ما الرد يوصل
 
     if (!data || data.status !== "success" || !data.days || !data.days[0]) {
       container.innerHTML = `
@@ -3295,19 +3321,8 @@ async function loadMyDayCard(dateStr) {
       return;
     }
 
-    const callStats = (callLogData && callLogData.status === "success") ? callLogData.data : null;
-    // نفس دالة تقرير الأدمن لليوم الواحد بالظبط - عشان الإيجنت يشوف كل التفاصيل اللي الأدمن شايفها
-    const dayHtml = buildCcPulseAgentDayHtml(agentName, data.days[0], callStats, data.trackingStartDate, { liveIds: false });
-
-    container.innerHTML = `
-      <div class="ccp-agent-report-card" style="margin-bottom: 16px; text-align: left;">
-        <div class="ccp-agent-report-header">
-          <span class="ccp-total-name">👋 My Day — ${agentName}</span>
-        </div>
-        ${dateBarHtml}
-        ${typeof payrollMyDayHtml === "function" ? payrollMyDayHtml(agentName, targetDateStr, data.days[0], data.trackingStartDate) : ""}
-        ${dayHtml}
-      </div>`;
+    show(data, callLogData, "");
+    if (targetDateStr === todayStr) spcKeepReport(SPC_MYDAY_COPY_KEY, { agent: agentName, date: targetDateStr, data, calls: callLogData });
   } catch (e) {
     console.error("My Day card error:", e);
     container.innerHTML = dateBarHtml;
