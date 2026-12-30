@@ -7,7 +7,7 @@
 
             <div class="roster-tabs-bar notes-tabs-bar">
                 <button type="button" class="tab-btn active" data-cmp-tab="home" onclick="cmpSwitchTab('home')">
-                    <i class="fa-solid fa-phone" id="cmpHomeIcon"></i> <span id="cmpHomeLabel">Calls</span>
+                    <i class="fa-solid fa-magnifying-glass" id="cmpHomeIcon"></i> <span id="cmpHomeLabel">New / Search</span>
                 </button>
                 <button type="button" class="tab-btn" data-cmp-tab="active" onclick="cmpSwitchTab('active')">
                     <i class="fa-solid fa-folder-open"></i> All open <span class="notes-count" id="cmpCountActive">0</span>
@@ -24,6 +24,13 @@
             <div class="agent-lookup-card" id="cmpNewCard" style="display: none;">
                 <div class="lookup-header-box"><i class="fa-solid fa-pen-to-square"></i><h3 id="cmpFormTitle">New complaint</h3></div>
                 <form id="cmpForm" class="cmp-form" oninput="cmpFormMsg('')" onsubmit="cmpSubmit(event)" novalidate>
+                    <fieldset class="cmp-source cmp-wide">
+                        <legend>Where did it come from? *</legend>
+                        <label><input type="radio" name="cmpSource" value="Call" onchange="cmpSourceChanged()"> <i class="fa-solid fa-phone"></i> Call</label>
+                        <label><input type="radio" name="cmpSource" value="Email" onchange="cmpSourceChanged()"> <i class="fa-solid fa-envelope"></i> Email</label>
+                        <label><input type="radio" name="cmpSource" value="Office" onchange="cmpSourceChanged()"> <i class="fa-solid fa-building"></i> Office</label>
+                        <label data-cmp-old style="display: none;"><input type="radio" name="cmpSource" value="Not sure" onchange="cmpSourceChanged()"> Not sure</label>
+                    </fieldset>
                     <label class="cmp-check cmp-wide"><input type="checkbox" id="cmpOld" onchange="cmpSetFormKind()"> This is an old complaint, from before the tracker</label>
                     <p class="cmp-report-hint cmp-wide" data-cmp-old style="display: none;">For complaints that happened before the tracker. Closed ones are saved without notifying anyone.</p>
                     <div class="form-group" data-cmp-old style="display: none;">
@@ -56,7 +63,7 @@
                         <input type="text" id="cmpUnit" class="combo-input" maxlength="60" autocomplete="off" oninput="cmpCheckDuplicate()">
                     </div>
                     <div class="form-group">
-                        <label for="cmpCallerType">Caller is *</label>
+                        <label for="cmpCallerType">Customer is *</label>
                         <select id="cmpCallerType" class="combo-input" onchange="cmpCallerTypeChanged()">
                             <option value="">-- Select --</option>
                             <option>Owner</option>
@@ -66,16 +73,26 @@
                     </div>
                     <div id="cmpDuplicate" class="cmp-warning cmp-wide" style="display: none;"></div>
                     <div class="form-group">
-                        <label for="cmpCallerName">Caller name <span id="cmpCallerNameMark">*</span></label>
+                        <label for="cmpCallerName">Customer name <span id="cmpCallerNameMark">*</span></label>
                         <input type="text" id="cmpCallerName" class="combo-input" maxlength="150" autocomplete="off">
                     </div>
                     <div class="form-group">
-                        <label for="cmpPhone">Caller phone <span id="cmpPhoneMark">*</span></label>
+                        <label for="cmpPhone">Customer phone <span id="cmpPhoneMark">*</span></label>
                         <input type="tel" id="cmpPhone" class="combo-input" maxlength="40" autocomplete="off" placeholder="e.g. 0501234567">
+                    </div>
+                    <div class="form-group">
+                        <label for="cmpEmail">Customer email <span id="cmpEmailMark">(optional)</span></label>
+                        <input type="text" inputmode="email" id="cmpEmail" class="combo-input" maxlength="200" autocomplete="off" oninput="cmpShowContractEmail()" onchange="cmpEmailTidy()">
+                        <div id="cmpEmailHint" class="cmp-report-hint" role="status"></div>
+                    </div>
+                    <div class="form-group" id="cmpEmailDateBox" style="display: none;">
+                        <label for="cmpEmailDate">Email received on <small>(optional)</small></label>
+                        <input type="date" id="cmpEmailDate" class="combo-input">
                     </div>
                     <div class="form-group cmp-wide">
                         <label for="cmpText">Complaint *</label>
-                        <textarea id="cmpText" class="combo-input notes-textarea" rows="6" maxlength="5000" dir="auto" placeholder="What exactly is the customer complaining about?"></textarea>
+                        <textarea id="cmpText" class="combo-input notes-textarea" rows="6" maxlength="5000" dir="auto" placeholder="What exactly is the customer complaining about?" oninput="cmpTextLength()"></textarea>
+                        <div id="cmpTextCut" class="cmp-warning" role="status" style="display: none;">Only the first 5,000 characters fit here. Attach the full text as a file below.</div>
                     </div>
                     <div class="form-group cmp-wide" data-cmp-old style="display: none;">
                         <label>History <small>(what happened, one entry per date)</small></label>
@@ -115,12 +132,18 @@
             <div id="cmpListCard">
                 <div class="agent-lookup-card">
                     <form class="cmp-find" onsubmit="cmpSearch(event)">
-                        <label for="cmpSearchQ" id="cmpFindTitle">Who is calling?</label>
-                        <input type="text" id="cmpSearchQ" class="combo-input" placeholder="Phone, unit, contract or SPC number" autocomplete="off">
+                        <label for="cmpSearchQ" id="cmpFindTitle">Who is the customer?</label>
+                        <input type="text" id="cmpSearchQ" class="combo-input" placeholder="Phone, email, unit, contract or SPC number" autocomplete="off">
+                        <select id="cmpFilterSource" class="combo-input cmp-find-source" aria-label="Came from" onchange="cmpSetSource(this.value)">
+                            <option value="">Any source</option>
+                            <option value="Call">From a call</option>
+                            <option value="Email">From an email</option>
+                            <option value="Office">At the office</option>
+                        </select>
                         <button type="submit" class="notes-btn notes-btn-primary"><i class="fa-solid fa-magnifying-glass"></i> Search</button>
                         <button type="button" class="notes-btn notes-btn-ghost" id="cmpClearBtn" style="display: none;" onclick="cmpClearSearch()">Clear</button>
-                        <button type="button" class="notes-btn notes-btn-ghost" onclick="cmpNew()"><i class="fa-solid fa-plus"></i> New complaint</button>
                     </form>
+                    <div class="cmp-new-row" id="cmpNewRow"></div>
                 </div>
                 <div id="cmpList" class="cmp-list"></div>
             </div>
