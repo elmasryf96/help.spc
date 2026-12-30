@@ -2513,6 +2513,8 @@ input:checked + .slider:before { transform: translateX(20px); }
 .cmp-warning { background: #fef3c7; color: #92400e; border-radius: 10px; padding: 10px 12px; font-size: 13px; font-weight: 700; margin-bottom: 12px; }
 .cmp-same { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0; padding: 10px; border-radius: 8px; background: #fff; }
 .cmp-same-text { flex: 1 1 240px; min-width: 0; padding: 0; border: 0; background: none; font: inherit; color: #334155; text-align: left; cursor: pointer; }
+.cmp-card-back { color: #991b1b; font-weight: 700; }
+.cmp-d-back { margin-top: 0; margin-bottom: 14px; }
 .cmp-same-text span { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; margin-top: 4px; font-size: 14px; color: #1e293b; overflow-wrap: anywhere; }
 .modal-content.cmp-modal { background: rgba(255, 255, 255, .97) !important; }
 .cmp-modal { max-width: 720px; max-height: 90vh; display: flex; flex-direction: column; }
