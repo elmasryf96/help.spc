@@ -2456,6 +2456,14 @@ input:checked + .slider:before { transform: translateX(20px); }
 .cmp-find label { flex: 1 0 100%; font-size: 20px; font-weight: 800; }
 .cmp-find .combo-input { flex: 1 1 260px; width: auto; min-width: 0; box-sizing: border-box; font-size: 18px; padding: 13px 14px; }
 .cmp-find .notes-btn { min-height: 46px; }
+.cmp-find .cmp-find-source { flex: 0 1 170px; font-size: 15px; }
+.cmp-new-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 14px; }
+.cmp-new-row .notes-btn { min-height: 46px; }
+.cmp-source { display: flex; flex-wrap: wrap; gap: 8px; border: 0; margin: 0 0 10px; padding: 0; min-width: 0; }
+.cmp-source legend { font-weight: 800; font-size: 14px; margin-bottom: 6px; padding: 0; }
+.cmp-source label, .cmp-box .cmp-source label { display: inline-flex; align-items: center; gap: 8px; margin: 0; padding: 9px 14px; border: 2px solid #cbd5e1; border-radius: 10px; background: #fff; font-weight: 700; font-size: 14px; cursor: pointer; }
+.cmp-source label:has(input:checked) { border-color: #1e293b; background: #fef3c7; }
+.cmp-source input { width: 18px; height: 18px; margin: 0; }
 .cmp-action-buttons { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
 .cmp-list-title { margin: 8px 0 0; font-size: 16px; text-align: left; }
 .cmp-cols { display: grid; gap: 18px; }
@@ -2503,6 +2511,9 @@ input:checked + .slider:before { transform: translateX(20px); }
 .cmp-chip-closed { background: #475569; color: #fff; }
 .cmp-chip-escalated { background: #fee2e2; color: #991b1b; }
 .cmp-warning { background: #fef3c7; color: #92400e; border-radius: 10px; padding: 10px 12px; font-size: 13px; font-weight: 700; margin-bottom: 12px; }
+.cmp-same { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0; padding: 10px; border-radius: 8px; background: #fff; }
+.cmp-same-text { flex: 1 1 240px; min-width: 0; padding: 0; border: 0; background: none; font: inherit; color: #334155; text-align: left; cursor: pointer; }
+.cmp-same-text span { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; margin-top: 4px; font-size: 14px; color: #1e293b; overflow-wrap: anywhere; }
 .modal-content.cmp-modal { background: rgba(255, 255, 255, .97) !important; }
 .cmp-modal { max-width: 720px; max-height: 90vh; display: flex; flex-direction: column; }
 .cmp-modal-small { max-width: 520px; }
@@ -2587,6 +2598,9 @@ input:checked + .slider:before { transform: translateX(20px); }
     .relative-header > div:last-child { flex-wrap: wrap; justify-content: center; } /* زراير الهيدر كانت بتطلع برا شاشة الموبايل */
     .cmp-find .combo-input { flex: 1 0 100%; font-size: 16px; }
     .cmp-find .notes-btn { flex: 1; justify-content: center; }
+    .cmp-find .cmp-find-source { flex: 1 0 100%; }
+    .cmp-new-row b { flex: 1 0 100%; }
+    .cmp-new-row .notes-btn { flex: 1; justify-content: center; }
     .cmp-list .cmp-action-buttons .notes-btn { flex: 1; justify-content: center; min-height: 42px; }
     .cmp-old-entry { grid-template-columns: 1fr auto; }
     .cmp-modal-detail { width: 95%; }
