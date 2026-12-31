@@ -29,7 +29,7 @@ let cmpWantContract = "";       // عقد اتكتب في خانة البحث - 
 let cmpWantUnit = "";           // يونت اتكتبت في خانة البحث - قايمة العقود بتفتح عليها
 let cmpContractSeq = 0;
 let cmpContractEmail = "";      // الإيميل المتسجل على العقد
-let cmpSaved = null;            // { ref, name, old, failed, lang }
+let cmpSaved = null;            // { ref, name, old, failed }
 let cmpOpenRef = "";
 let cmpEscalateTo = [];         // إيميل التصعيد هيروح لمين لو اليوزر ده داس (فاضية = الزرار مش بيظهر)
 let cmpFullText = "";           // الشكوى اللي نصها الطويل مفتوح كله
@@ -68,6 +68,9 @@ function cmpSourceText(c) { return c.source ? (CMP_SOURCES[c.source] || { label:
 function cmpNewButtons() {
   return Object.keys(CMP_SOURCES).map(s => `<button type="button" class="cmp-new-btn" title="${CMP_SOURCES[s].label}" onclick="cmpNew('${s}')"><i class="fa-solid ${CMP_SOURCES[s].icon}"></i> ${s}</button>`).join("");
 }
+
+// السيرفر بيسجلها "Note"، وعلى الشاشة اسمها "Update" في كل حتة
+function cmpLast(c) { return (c.lastUpdate || "").replace(/^([^:]*): Note(?= - |$)/, "$1: Update"); }
 
 function cmpCaller(c) { return `${c.callerName || "Name not recorded"} (${c.callerType})`; }
 
@@ -262,11 +265,11 @@ function cmpAnnounce(before, after) {
     const prev = old[c.ref];
     const byMe = c.lastUpdate.startsWith(me + ":") || (!prev && c.mine);
     if (byMe) return;
-    if (cmpReopened(c) && (!prev || prev.recallAt !== c.recallAt)) cmpToast(`🔁 ${c.ref} was closed and is open again`, c.lastUpdate, c.ref);
+    if (cmpReopened(c) && (!prev || prev.recallAt !== c.recallAt)) cmpToast(`🔁 ${c.ref} was closed and is open again`, cmpLast(c), c.ref);
     else if (!prev) cmpToast(`📣 Complaint ${c.ref}`, `${c.tower} / ${c.unit}`, c.ref);
     else if (cmpRaised(c) && !cmpRaised(prev)) cmpToast(`🚨 ${c.ref} was escalated`, c.escalateReason || "48 hours passed and it is still not closed", c.ref);
     else if (!prev.notify) cmpToast(`📣 ${c.ref} is assigned to you`, `${c.tower} / ${c.unit}`, c.ref);
-    else if ((c.activeAt || c.updatedAt) !== (prev.activeAt || prev.updatedAt)) cmpToast(`📣 Update on ${c.ref}`, c.lastUpdate, c.ref);
+    else if ((c.activeAt || c.updatedAt) !== (prev.activeAt || prev.updatedAt)) cmpToast(`📣 Update on ${c.ref}`, cmpLast(c), c.ref);
   });
   after.closedMine.filter(c => old[c.ref] && c.closedBy !== me).forEach(c => cmpToast(`✅ ${c.ref} is closed`, c.resolution, c.ref));
 }
@@ -354,7 +357,7 @@ function cmpSort(items) {
 }
 
 function cmpCardHtml(c, plain) {
-  const last = c.lastUpdate && !/^(Submitted|Old complaint added) by /.test(c.lastUpdate) && c.status !== "Closed" ? c.lastUpdate : "";
+  const last = c.lastUpdate && !/^(Submitted|Old complaint added) by /.test(c.lastUpdate) && c.status !== "Closed" ? cmpLast(c) : "";
   return `<div class="cmp-card${c.status === "Closed" ? " cmp-card-closed" : cmpRaised(c) ? " cmp-card-escalated" : ""}">
     <button type="button" class="cmp-card-main" data-cmp-open="${cmpEsc(c.ref)}">
       <span class="cmp-card-top"><b>${cmpEsc(c.ref)}</b>${cmpChipsHtml(c)}${cmpDueHtml(c)}</span>
@@ -1020,7 +1023,7 @@ async function cmpSubmit(event) {
     const failed = await cmpUpload(res.ref, "new", text => cmpFormMsg(text, "info"));
     cmpResetForm();
     cmpFetchList().catch(() => {});
-    cmpSaved = { ref: res.ref, name: data.callerName, old: isOld, failed, lang: "en" };
+    cmpSaved = { ref: res.ref, name: data.callerName, old: isOld, failed };
     cmpSwitchTab("saved");
     cmpRenderSaved();
   } catch (err) {
@@ -1033,15 +1036,12 @@ async function cmpSubmit(event) {
 // ✅ الرقم + رسالة جاهزة تتنسخ للعميل (الشكوى القديمة من غير رسالة)
 function cmpRenderSaved() {
   const s = cmpSaved;
-  const text = s.lang === "ar"
-    ? `أهلًا ${s.name}،\nتم تسجيل شكواك برقم ${s.ref}، وفريقنا يتابعها.\nمن فضلك احتفظ بهذا الرقم لأي متابعة.`
-    : `Hello ${s.name},\nYour complaint is registered under number ${s.ref} and our team is following it up.\nPlease keep this number for any follow-up.`;
-  const lang = (key, label) => `<button type="button" class="notes-btn notes-btn-sm ${s.lang === key ? "notes-btn-primary" : "notes-btn-ghost"}" aria-pressed="${s.lang === key}" onclick="cmpSaved.lang='${key}'; cmpRenderSaved()">${label}</button>`;
+  const text = `Hello ${s.name},\nYour complaint is registered under number ${s.ref} and our team is following it up.\nPlease keep this number for any follow-up.`;
   cmpEl("cmpSavedCard").innerHTML = `<div class="cmp-saved-title">${s.old ? "Old complaint saved" : "Complaint saved"}. The reference number is</div>
     <div class="cmp-saved-ref">${cmpEsc(s.ref)}</div>
     ${s.failed.length ? `<div class="cmp-warning">Not uploaded: ${cmpEsc(s.failed.join(", "))}. Open the complaint and attach them again.</div>` : ""}
-    ${s.old ? "" : `<div class="cmp-saved-head"><b>Message for the customer</b> ${lang("en", "English")} ${lang("ar", "عربي")}</div>
-    <div id="cmpSavedText" class="cmp-text" dir="${s.lang === "ar" ? "rtl" : "ltr"}">${cmpEsc(text)}</div>`}
+    ${s.old ? "" : `<div class="cmp-saved-head"><b>Message for the customer</b></div>
+    <div id="cmpSavedText" class="cmp-text">${cmpEsc(text)}</div>`}
     <div class="cmp-action-buttons">
       ${s.old ? "" : `<button type="button" class="notes-btn notes-btn-primary" onclick="cmpCopySaved()"><i class="fa-solid fa-copy"></i> Copy message</button>`}
       <button type="button" class="notes-btn notes-btn-ghost" data-cmp-open="${cmpEsc(s.ref)}"><i class="fa-solid fa-eye"></i> Open the complaint</button>
@@ -1202,7 +1202,7 @@ async function cmpRefreshDetail() {
     const at = x => x.activeAt || x.updatedAt, changed = at(res.complaint) !== at(shown);
     cmpDetail = res;
     if (cmpBox && cmpBox.where === "detail" && cmpBox.op !== "edit" && !cmpOps(res.complaint, "detail", res).includes(cmpBox.op)) cmpBox = null;
-    cmpKeepFocus(() => cmpRenderDetail(res, changed ? `Just updated. ${res.complaint.lastUpdate}` : ""));
+    cmpKeepFocus(() => cmpRenderDetail(res, changed ? `Just updated. ${cmpLast(res.complaint)}` : ""));
   } catch (e) { /* الإشارة الجاية هتحاول تاني */ }
 }
 
