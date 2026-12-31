@@ -264,6 +264,8 @@ function cmpAnnounce(before, after) {
   after.complaints.filter(c => c.notify).forEach(c => {
     const prev = old[c.ref];
     const byMe = c.lastUpdate.startsWith(me + ":") || (!prev && c.mine);
+    // اتنقلت لي: بيظهر حتى لو آخر تحديث كان مني
+    if (prev && !prev.notify && c.assignedTo.length === 1) { cmpToast(`📣 ${c.ref} is assigned to you`, `${c.tower} / ${c.unit}`, c.ref); return; }
     if (byMe) return;
     if (cmpReopened(c) && (!prev || prev.recallAt !== c.recallAt)) cmpToast(`🔁 ${c.ref} was closed and is open again`, cmpLast(c), c.ref);
     else if (!prev) cmpToast(`📣 Complaint ${c.ref}`, `${c.tower} / ${c.unit}`, c.ref);
@@ -1224,8 +1226,25 @@ const CMP_OPS = {
   close: { label: "Close", icon: "fa-check", ask: "How was it solved?", need: "Write how it was solved first", ok: "Close complaint", done: "The complaint is closed. You can find it any time in Closed complaints" },
   reopen: { label: "Reopen", icon: "fa-rotate-left", ask: "Why is it open again?", ok: "Reopen as Open", ok2: "Reopen as Under Progress", done: "The complaint is open again" },
   escalate: { label: "Escalate", icon: "fa-triangle-exclamation", ask: "Why does it need escalating?", need: "Write a short reason first", ok: "Escalate" },
+  assign: { label: "Assign", icon: "fa-right-left", ok: "Assign" },
   edit: { ok: "Save changes", done: "The details are corrected. The old ones stay in the history" }
 };
+
+// 🔁 Assign: من عبد الرحمن لندى أو العكس (نفس تعديل "Assigned to" على السيرفر، ومن غير إيميل)
+const CMP_OWNERS = { "107": "Abdelrahman", "106": "Nada" };
+function cmpAssignTo(c) { return c.owner === "106" ? "107" : "106"; }
+
+function cmpAssignHtml(c) {
+  const off = cmpBox.busy ? " disabled" : "", to = CMP_OWNERS[cmpAssignTo(c)], from = CMP_OWNERS[c.owner];
+  return `<div class="cmp-box"><b>Assign to ${to}?</b>
+    <div class="cmp-report-hint">${c.overdue ? `More than 48 hours passed, so it will be with both ${to} and ${from}.` : `It moves from ${from} to ${to} only. The 48 hours do not start again.`} ${to} gets a notification in the portal, no email.</div>
+    <div class="cmp-action-buttons">
+      <button type="button" class="notes-btn notes-btn-primary" data-cmp-save="1"${off}>Assign to ${to}</button>
+      <button type="button" class="notes-btn notes-btn-ghost" data-cmp-cancel${off}>Cancel</button>
+    </div>
+    <div id="cmpActionMsg" class="notes-msg notes-msg-${cmpBox.error ? "error" : "info"}" role="status" style="display: ${cmpBox.error || cmpBox.busy ? "block" : "none"};">${cmpEsc(cmpBox.error || "Saving...")}</div>
+  </div>`;
+}
 
 // ✏️ تصليح بيانات مكتوبة غلط: اللي ضافها أو التلاتة المسؤولين (السيرفر بيتأكد برضه)
 function cmpCanEdit(c) { return cmpState.canManage || c.mine; }
@@ -1235,7 +1254,7 @@ function cmpEditFields(c) {
   return [["callerName", "Customer name", 150], ["phone", "Phone", 40], ["email", "Email", 150], ["callerType", "Customer is", ["Owner", "Tenant", "Not registered"]],
     ["tower", "Tower", towers.includes(c.tower) ? towers : [c.tower].concat(towers)], ["unit", "Unit", 60], ["contract", "Contract", 100],
     ["source", "Came from", (CMP_SOURCES[c.source] ? [] : [c.source]).concat(Object.keys(CMP_SOURCES))]]
-    .concat(c.canReassign ? [["owner", "Assigned to", ["107", "106"]]] : []);
+    .concat(c.canReassign && !cmpState.canManage ? [["owner", "Assigned to", ["107", "106"]]] : []);
 }
 
 function cmpEditHtml(c) {
@@ -1275,17 +1294,20 @@ function cmpOps(c, where, res) {
   if (!cmpState.canManage) ops = full && !closed ? ["called", "note"] : ["called"];
   else if (closed) ops = ["reopen"].concat(full ? ["called", "note"] : []);
   else ops = c.status === "Open" ? ["progress", "close"].concat(full ? ["note", "called"] : []) : ["note", "close"].concat(full ? ["called"] : []);
+  // Escalate للإيجنتس بس. المسؤولين بينقلوها لبعض بـ Assign طول ما هي على واحد بس
+  if (cmpState.canManage) return ops.concat(full && c.canReassign ? ["assign"] : []);
   return ops.concat(full && res && (res.escalateTo || []).length ? ["escalate"] : []);
 }
 
 function cmpActionsHtml(c, where, res) {
   if (cmpBox && cmpBox.ref === c.ref && cmpBox.where === where) return cmpBoxHtml(c);
   return `<div class="cmp-action-buttons">${cmpOps(c, where, res).map((op, i) =>
-    `<button type="button" class="notes-btn ${op === "escalate" ? "cmp-btn-escalate" : i ? "notes-btn-ghost" : "notes-btn-primary"}" data-cmp-box="${op}" data-ref="${cmpEsc(c.ref)}" data-where="${where}"><i class="fa-solid ${CMP_OPS[op].icon}"></i> ${CMP_OPS[op].label}</button>`).join("")}</div>`;
+    `<button type="button" class="notes-btn ${op === "escalate" ? "cmp-btn-escalate" : i ? "notes-btn-ghost" : "notes-btn-primary"}" data-cmp-box="${op}" data-ref="${cmpEsc(c.ref)}" data-where="${where}"><i class="fa-solid ${CMP_OPS[op].icon}"></i> ${op === "assign" ? `Assign to ${CMP_OWNERS[cmpAssignTo(c)]}` : CMP_OPS[op].label}</button>`).join("")}</div>`;
 }
 
 function cmpBoxHtml(c) {
   if (cmpBox.op === "edit") return cmpEditHtml(c);
+  if (cmpBox.op === "assign") return cmpAssignHtml(c);
   const op = CMP_OPS[cmpBox.op];
   const off = cmpBox.busy ? " disabled" : "", closed = c.status === "Closed";
   const hint = cmpBox.op === "escalate" ? `An email goes to ${cmpEscalateTo.join(" and ")} now.`
@@ -1341,6 +1363,8 @@ function cmpSteps(history) {
   });
   return steps.reverse().map(s => {
     if (s.files) return { ...s, label: s.files.length > 1 ? `Attached ${s.files.length} files` : "Attached a file", text: s.files.join(", ") };
+    const moved = s.kind === "Edited" && /^Assigned to: .+ changed to (.+)$/.exec(s.text); // سطر واحد بس = نقل، مش تصليح بيانات
+    if (moved) return { ...s, label: `Assigned to ${moved[1]}`, text: "" };
     return { ...s, label: s.kind === "Note" ? "Update" : s.kind };
   });
 }
@@ -1427,6 +1451,7 @@ async function cmpAct(second) {
   const payload = status ? { op: "status", ref, status, from: c.status, text } : { op, ref, text };
   if (op === "called") payload.source = box.source;
   if (edit) { delete payload.text; payload.fields = edit.fields; }
+  if (op === "assign") { delete payload.text; payload.op = "edit"; payload.fields = { owner: cmpAssignTo(c) }; }
   // نفس الكلام بعد خطأ شبكة = نفس الرقم، فمابيتسجلش مرتين
   const idKey = JSON.stringify(payload);
   payload.requestId = cmpRequestIds[idKey] = cmpRequestIds[idKey] || cmpNewId();
@@ -1435,7 +1460,7 @@ async function cmpAct(second) {
   box.error = "";
   cmpDraw(where);
   const say = t => { const el = cmpBox === box && cmpEl("cmpActionMsg"); if (el) el.textContent = t; };
-  let error = "", done = op === "called" && c.status === "Closed" ? "The complaint is open again, for Abdelrahman and Nada" : CMP_OPS[op].done || "";
+  let error = "", done = op === "called" && c.status === "Closed" ? "The complaint is open again, for Abdelrahman and Nada" : op === "assign" ? `Assigned to ${CMP_OWNERS[cmpAssignTo(c)]}` : CMP_OPS[op].done || "";
   try {
     // المرفقات الأول: لو العملية نفسها فشلت الملفات تبقى محفوظة في الشكوى
     const failed = await cmpUpload(ref, "note", say);
