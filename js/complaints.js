@@ -66,13 +66,23 @@ function cmpStamp(at) {
 function cmpSourceText(c) { return c.source ? (CMP_SOURCES[c.source] || { label: c.source }).label : "Not recorded"; }
 
 function cmpNewButtons() {
-  return Object.keys(CMP_SOURCES).map(s => `<button type="button" class="notes-btn notes-btn-ghost" onclick="cmpNew('${s}')"><i class="fa-solid ${CMP_SOURCES[s].icon}"></i> ${CMP_SOURCES[s].label}</button>`).join("");
+  return Object.keys(CMP_SOURCES).map(s => `<button type="button" class="cmp-new-btn" title="${CMP_SOURCES[s].label}" onclick="cmpNew('${s}')"><i class="fa-solid ${CMP_SOURCES[s].icon}"></i> ${s}</button>`).join("");
 }
 
 function cmpCaller(c) { return `${c.callerName || "Name not recorded"} (${c.callerType})`; }
 
 // مقفولة واتفتحت لوحدها بمتابعة، ولسه ماتقفلتش تاني
 function cmpReopened(c) { return !!c.recallAt && c.status !== "Closed"; }
+// اللي اتفتحت تاني بمتابعة ملهاش عداد 48 ساعة: بتفضل مفتوحة لحد ما حد يقفلها
+function cmpLate(c) { return !c.recallAt && c.dueAt <= Date.now(); }
+function cmpRaised(c) { return !!c.escalatedAt || (c.escalated && !c.recallAt); }
+
+// كام يوم محدش كتب عليها حاجة (0 لو أقل من 3 أيام أو مقفولة). تصليح البيانات مابيتحسبش
+const CMP_QUIET_DAYS = 3;
+function cmpQuiet(c) {
+  const days = Math.floor((Date.now() - Date.parse((c.activeAt || c.updatedAt || "").replace(" ", "T") + "+04:00")) / 86400000);
+  return c.status !== "Closed" && days >= CMP_QUIET_DAYS ? days : 0;
+}
 
 function cmpAge(c) {
   const hours = Math.floor((Date.now() - Date.parse(c.createdAt.replace(" ", "T") + "+04:00")) / 3600000);
@@ -185,9 +195,12 @@ function complaintsClearAll() {
   cmpAfterChange();
 }
 
+let cmpQuietShown = 0;
 // أول ما شكوى تعدّي 48 ساعة والبورتال مفتوح: نسحب القايمة من جديد (المسؤولة التانية بتنضم على السيرفر)
 setInterval(() => {
-  if (cmpToken() && cmpState.complaints.some(c => !c.overdue && c.dueAt <= Date.now())) cmpFetchList().catch(() => {});
+  if (cmpToken() && cmpState.complaints.some(c => !c.overdue && cmpLate(c))) cmpFetchList().catch(() => {});
+  const quiet = cmpState.complaints.filter(cmpQuiet).length; // علامة "No update" تظهر حتى لو الصفحة مفتوحة من بدري
+  if (quiet !== cmpQuietShown && !cmpBox) { cmpQuietShown = quiet; cmpRenderList(); notesUpdateBell(); }
 }, 60000);
 
 // ⏳ العداد اللي على الشكاوى المفتوحة
@@ -198,7 +211,7 @@ function cmpCountdown(dueAt) {
 }
 
 function cmpDueHtml(c) {
-  if (c.status === "Closed") return "";
+  if (c.status === "Closed" || c.recallAt) return "";
   const d = cmpCountdown(c.dueAt);
   return `<span class="${d.cls}" data-cmp-due="${c.dueAt}">${d.text}</span>`;
 }
@@ -231,9 +244,9 @@ function complaintsBellItems() {
   if (!cmpState.loaded || cmpState.owner !== cmpUser()) return [];
   const seen = cmpSeen();
   const open = cmpState.complaints.filter(c => c.notify).map(c => ({
-    id: c.ref, overdue: c.escalated, title: `📣 ${c.ref} - ${c.tower} / ${c.unit}`,
-    text: cmpReopened(c) ? "Was closed, open again because of a new update" : `${c.status}${c.escalated ? " (escalated)" : ""}, submitted ${cmpAge(c)} ago`,
-    sort: cmpReopened(c) ? "0" + c.recallAt : (c.escalated ? "0" : "1") + c.createdAt
+    id: c.ref, overdue: cmpRaised(c), title: `📣 ${c.ref} - ${c.tower} / ${c.unit}`,
+    text: cmpReopened(c) ? "Was closed, open again because of a new update" + (cmpQuiet(c) ? `. No update for ${cmpQuiet(c)} days` : "") : `${c.status}${cmpRaised(c) ? " (escalated)" : ""}, submitted ${cmpAge(c)} ago` + (cmpQuiet(c) ? `. No update for ${cmpQuiet(c)} days` : ""),
+    sort: cmpReopened(c) ? "0" + c.recallAt : (cmpRaised(c) ? "0" : "1") + c.createdAt
   }));
   const closed = cmpState.closedMine.filter(c => !seen.includes(c.ref + "|" + c.closedAt)).map(c => ({
     id: c.ref, overdue: false, title: `✅ ${c.ref} - ${c.tower} / ${c.unit}`, text: `Closed by ${c.closedBy}`, sort: "1" + c.closedAt
@@ -251,8 +264,9 @@ function cmpAnnounce(before, after) {
     if (byMe) return;
     if (cmpReopened(c) && (!prev || prev.recallAt !== c.recallAt)) cmpToast(`🔁 ${c.ref} was closed and is open again`, c.lastUpdate, c.ref);
     else if (!prev) cmpToast(`📣 Complaint ${c.ref}`, `${c.tower} / ${c.unit}`, c.ref);
-    else if (c.escalated && !prev.escalated) cmpToast(`🚨 ${c.ref} was escalated`, c.escalateReason || "48 hours passed and it is still not closed", c.ref);
-    else if (c.updatedAt !== prev.updatedAt) cmpToast(`📣 Update on ${c.ref}`, c.lastUpdate, c.ref);
+    else if (cmpRaised(c) && !cmpRaised(prev)) cmpToast(`🚨 ${c.ref} was escalated`, c.escalateReason || "48 hours passed and it is still not closed", c.ref);
+    else if (!prev.notify) cmpToast(`📣 ${c.ref} is assigned to you`, `${c.tower} / ${c.unit}`, c.ref);
+    else if ((c.activeAt || c.updatedAt) !== (prev.activeAt || prev.updatedAt)) cmpToast(`📣 Update on ${c.ref}`, c.lastUpdate, c.ref);
   });
   after.closedMine.filter(c => old[c.ref] && c.closedBy !== me).forEach(c => cmpToast(`✅ ${c.ref} is closed`, c.resolution, c.ref));
 }
@@ -319,7 +333,7 @@ function cmpFindTitle() {
   cmpEl("cmpFindTitle").textContent = cmpState.tab === "closed" ? "Search the closed complaints" : cmpState.canManage ? "Find a complaint" : "Who is the customer?";
   cmpEl("cmpFilterSource").value = cmpState.source;
   cmpEl("cmpFilterSource").style.display = cmpState.tab === "home" && !cmpState.canManage ? "none" : "";
-  if (!cmpEl("cmpNewRow").children.length) cmpEl("cmpNewRow").innerHTML = `<b><i class="fa-solid fa-plus"></i> New complaint</b>${cmpNewButtons()}`;
+  if (!cmpEl("cmpNewRow").children.length) cmpEl("cmpNewRow").innerHTML = `<b>${cmpState.canManage ? "New complaint" : "Not found? New complaint"}</b><div class="cmp-new-btns">${cmpNewButtons()}</div>`;
 }
 
 function cmpChipsHtml(c) {
@@ -328,24 +342,25 @@ function cmpChipsHtml(c) {
     (cmpReopened(c) ? `<span class="cmp-chip cmp-chip-escalated">Reopened</span>` : "") +
     (c.old ? `<span class="cmp-chip cmp-chip-old">Old</span>` : "") +
     (CMP_SOURCES[c.source] ? `<span class="cmp-chip cmp-chip-old"><i class="fa-solid ${CMP_SOURCES[c.source].icon}"></i> ${c.source}</span>` : "") +
-    (c.escalated && c.status !== "Closed" ? `<span class="cmp-chip cmp-chip-escalated">${c.escalatedAt ? "Escalated" : "Over 48 hours"}</span>` : "") +
+    (cmpRaised(c) && c.status !== "Closed" ? `<span class="cmp-chip cmp-chip-escalated">${c.escalatedAt ? "Escalated" : "Over 48 hours"}</span>` : "") +
+    (cmpQuiet(c) ? `<span class="cmp-chip cmp-chip-escalated">No update for ${cmpQuiet(c)} days</span>` : "") +
     (c.calls ? `<span class="cmp-chip cmp-chip-escalated">Contacted again${c.calls > 1 ? ` ${c.calls} times` : ""}</span>` : "");
 }
 
-// الأهم فوق: اللي معمول لها Escalate، وبعدها اللي كانت مقفولة واتفتحت ولسه محدش بدأ فيها، وبعدها الأقرب لـ 48 ساعة
+// الأهم فوق: اللي معمول لها Escalate، وبعدها اللي كانت مقفولة واتفتحت تاني، وبعدها الأقرب لـ 48 ساعة
 function cmpSort(items) {
-  const rank = c => (c.escalatedAt ? 2 : cmpReopened(c) && c.status === "Open" ? 1 : 0);
+  const rank = c => (c.escalatedAt ? 2 : cmpReopened(c) ? 1 : 0) + (cmpQuiet(c) ? 0.5 : 0);
   return items.slice().sort((a, b) => rank(b) - rank(a) || a.dueAt - b.dueAt);
 }
 
 function cmpCardHtml(c, plain) {
   const last = c.lastUpdate && !/^(Submitted|Old complaint added) by /.test(c.lastUpdate) && c.status !== "Closed" ? c.lastUpdate : "";
-  return `<div class="cmp-card${c.status === "Closed" ? " cmp-card-closed" : c.escalated ? " cmp-card-escalated" : ""}">
+  return `<div class="cmp-card${c.status === "Closed" ? " cmp-card-closed" : cmpRaised(c) ? " cmp-card-escalated" : ""}">
     <button type="button" class="cmp-card-main" data-cmp-open="${cmpEsc(c.ref)}">
       <span class="cmp-card-top"><b>${cmpEsc(c.ref)}</b>${cmpChipsHtml(c)}${cmpDueHtml(c)}</span>
       <span class="cmp-card-place">${cmpEsc(c.tower)} / ${cmpEsc(c.unit)}</span>
       <span class="cmp-card-text" dir="auto">${cmpEsc(c.text)}</span>
-      <span class="cmp-card-meta">${cmpEsc([cmpCaller(c), c.phone, c.email].filter(Boolean).join(", "))}. ${c.old ? `Original date ${cmpEsc(cmpStamp(c.createdAt))}. ` : ""}Added by ${cmpEsc(c.createdByName)}, ${cmpEsc(cmpStamp(c.old ? c.enteredAt : c.createdAt))}${c.status === "Closed" ? `. Closed ${cmpEsc(cmpStamp(c.closedAt))}` : ""}</span>
+      <span class="cmp-card-meta">${cmpEsc([cmpCaller(c), c.phone, c.email].filter(Boolean).join(", "))}. ${c.old ? `Original date ${cmpEsc(cmpStamp(c.createdAt))}. ` : ""}Added by ${cmpEsc(c.createdByName)}, ${cmpEsc(cmpStamp(c.old ? c.enteredAt : c.createdAt))}${c.status === "Closed" ? `. Closed ${cmpEsc(cmpStamp(c.closedAt))}` : `. Assigned to ${cmpEsc(c.assignedTo.join(", "))}`}</span>
       ${cmpReopened(c) ? `<span class="cmp-card-last cmp-card-back">🔁 Was closed. Open again (${cmpEsc(cmpStamp(c.recallAt))}) because a new update came in, it is not resolved</span>` : ""}
       ${last ? `<span class="cmp-card-last"><span dir="auto">${cmpEsc(last)}</span></span>` : ""}
       <span class="cmp-card-foot">${c.attachments.length ? `<span><i class="fa-solid fa-paperclip"></i> ${c.attachments.length} file${c.attachments.length === 1 ? "" : "s"}</span>` : ""}<span class="cmp-card-view"><i class="fa-solid fa-eye"></i> View</span></span>
@@ -395,9 +410,8 @@ function cmpResultsHtml() {
 
 // 📋 "أعمل إيه دلوقتي": متأخرة / جديدة / مستنية رد
 function cmpTodoHtml(open) {
-  const late = c => c.dueAt <= Date.now();
   const group = (cls, title, hint, items) => `<section class="cmp-col ${cls}"><h3><b>${items.length}</b> ${title} <small>${hint}</small></h3>${items.map(c => cmpCardHtml(c)).join("") || cmpEmpty("Nothing here")}</section>`;
-  return `<div class="cmp-cols">${group("cmp-col-late", "Late", "More than 48 hours", open.filter(late))}${group("", "New", "Nobody started yet", open.filter(c => !late(c) && c.status === "Open"))}${group("", "Waiting for a reply", "Under Progress", open.filter(c => !late(c) && c.status !== "Open"))}</div>`;
+  return `<div class="cmp-cols">${group("cmp-col-late", "Late", "More than 48 hours", open.filter(cmpLate))}${group("", "New", "Nobody started yet", open.filter(c => !cmpLate(c) && c.status === "Open"))}${group("", "Waiting for a reply", "Under Progress", open.filter(c => !cmpLate(c) && c.status !== "Open"))}</div>`;
 }
 
 // البحث في كل الشكاوى (المقفولة بتظهر تحت وعليها Closed). تاب Closed: المقفولة بس، ومن غير بحث = كلها
@@ -914,6 +928,7 @@ function cmpSetFormKind() {
 function cmpOldStatusChanged() {
   const show = cmpEl("cmpOld").checked && cmpEl("cmpOldStatus").value === "Closed";
   document.querySelectorAll("#cmpForm [data-cmp-old-closed]").forEach(el => { el.style.display = show ? "" : "none"; });
+  cmpEl("cmpOwnerBox").style.display = show ? "none" : "";
 }
 
 function cmpAddOldHistory() {
@@ -967,7 +982,8 @@ async function cmpSubmit(event) {
   const data = {
     tower: cmpEl("cmpTower").value, unit: (cmpEl("cmpUnit").value || "").trim(), callerType: cmpEl("cmpCallerType").value,
     contract: cmpEl("cmpContract").value || "", callerName: cmpEl("cmpCallerName").value.trim(),
-    phone: cmpEl("cmpPhone").value.trim(), text: cmpEl("cmpText").value.trim(), source: cmpSource(), email: cmpEmailOf(cmpEl("cmpEmail").value)
+    phone: cmpEl("cmpPhone").value.trim(), text: cmpEl("cmpText").value.trim(), source: cmpSource(), email: cmpEmailOf(cmpEl("cmpEmail").value),
+    assignTo: document.querySelector('input[name="cmpOwner"]:checked').value
   };
   if (data.tower && !data.contract && !cmpEl("cmpNoContract").checked) { cmpFormMsg(`Choose the contract, or tick "Not registered / no contract"`, "error"); return; }
   const isOld = cmpEl("cmpOld").checked;
@@ -1179,13 +1195,13 @@ async function cmpRefreshDetail() {
   const ref = cmpOpenRef, shown = cmpDetail && cmpDetail.complaint;
   if (!shown || shown.ref !== ref || (cmpBox && cmpBox.busy)) return;
   const now = cmpState.complaints.concat(cmpState.closedMine).find(c => c.ref === ref);
-  if (now ? now.updatedAt === shown.updatedAt && now.escalated === shown.escalated : shown.status === "Closed") return;
+  if (now ? now.updatedAt === shown.updatedAt && cmpRaised(now) === cmpRaised(shown) : shown.status === "Closed") return;
   try {
     const res = await cmpGet({ complaints: "detail", ref });
     if (cmpOpenRef !== ref || (cmpBox && cmpBox.busy)) return;
-    const changed = res.complaint.updatedAt !== shown.updatedAt;
+    const at = x => x.activeAt || x.updatedAt, changed = at(res.complaint) !== at(shown);
     cmpDetail = res;
-    if (cmpBox && cmpBox.where === "detail" && !cmpOps(res.complaint, "detail", res).includes(cmpBox.op)) cmpBox = null;
+    if (cmpBox && cmpBox.where === "detail" && cmpBox.op !== "edit" && !cmpOps(res.complaint, "detail", res).includes(cmpBox.op)) cmpBox = null;
     cmpKeepFocus(() => cmpRenderDetail(res, changed ? `Just updated. ${res.complaint.lastUpdate}` : ""));
   } catch (e) { /* الإشارة الجاية هتحاول تاني */ }
 }
@@ -1203,12 +1219,54 @@ function cmpCloseDetail() {
 // كل زرار بيفتح خانته لوحده بسؤال واضح. need: الكلام إجباري
 const CMP_OPS = {
   called: { label: "Follow up", icon: "fa-repeat", ask: "What did the customer say?", ok: "Save", done: "Saved in the history" },
-  progress: { label: "Under Progress", icon: "fa-spinner", ask: "What is happening now?", ok: "Set Under Progress", done: "The complaint is Under Progress" },
+  progress: { label: "Under Progress", icon: "fa-spinner", ask: "What is happening now?", need: "Write what is happening now, so the agent can tell the customer", ok: "Set Under Progress", done: "The complaint is Under Progress" },
   note: { label: "Add update", icon: "fa-comment", ask: "What is new?", need: "Write the update first", ok: "Save update", done: "Update saved" },
   close: { label: "Close", icon: "fa-check", ask: "How was it solved?", need: "Write how it was solved first", ok: "Close complaint", done: "The complaint is closed. You can find it any time in Closed complaints" },
   reopen: { label: "Reopen", icon: "fa-rotate-left", ask: "Why is it open again?", ok: "Reopen as Open", ok2: "Reopen as Under Progress", done: "The complaint is open again" },
-  escalate: { label: "Escalate", icon: "fa-triangle-exclamation", ask: "Why does it need escalating?", need: "Write a short reason first", ok: "Escalate" }
+  escalate: { label: "Escalate", icon: "fa-triangle-exclamation", ask: "Why does it need escalating?", need: "Write a short reason first", ok: "Escalate" },
+  edit: { ok: "Save changes", done: "The details are corrected. The old ones stay in the history" }
 };
+
+// ✏️ تصليح بيانات مكتوبة غلط: اللي ضافها أو التلاتة المسؤولين (السيرفر بيتأكد برضه)
+function cmpCanEdit(c) { return cmpState.canManage || c.mine; }
+
+function cmpEditFields(c) {
+  const towers = (cmpTowers || []).map(t => t.name);
+  return [["callerName", "Customer name", 150], ["phone", "Phone", 40], ["email", "Email", 150], ["callerType", "Customer is", ["Owner", "Tenant", "Not registered"]],
+    ["tower", "Tower", towers.includes(c.tower) ? towers : [c.tower].concat(towers)], ["unit", "Unit", 60], ["contract", "Contract", 100],
+    ["source", "Came from", (CMP_SOURCES[c.source] ? [] : [c.source]).concat(Object.keys(CMP_SOURCES))]]
+    .concat(c.canReassign ? [["owner", "Assigned to", ["107", "106"]]] : []);
+}
+
+function cmpEditHtml(c) {
+  const off = cmpBox.busy ? " disabled" : "", vals = cmpBox.vals || {};
+  const names = { "107": "Abdelrahman", "106": "Nada", "": "Not recorded" };
+  return `<div class="cmp-box"><b>Correct the details</b><div class="cmp-edit">${cmpEditFields(c).map(([f, label, kind]) => {
+    const now = vals[f] === undefined ? c[f] || "" : vals[f], id = "cmpEdit_" + f;
+    return `<label for="${id}">${label}${Array.isArray(kind)
+      ? `<select id="${id}" class="combo-input" data-cmp-edit="${f}"${off}>${kind.map(v => `<option value="${cmpEsc(v)}"${v === now ? " selected" : ""}>${cmpEsc(names[v] || v)}</option>`).join("")}</select>`
+      : `<input type="text" id="${id}" class="combo-input" data-cmp-edit="${f}" maxlength="${kind}" value="${cmpEsc(now)}" autocomplete="off"${off}>`}</label>`;
+  }).join("")}</div>
+    <div class="cmp-action-buttons">
+      <button type="button" class="notes-btn notes-btn-primary" data-cmp-save="1"${off}>${CMP_OPS.edit.ok}</button>
+      <button type="button" class="notes-btn notes-btn-ghost" data-cmp-cancel${off}>Cancel</button>
+    </div>
+    <div id="cmpActionMsg" class="notes-msg notes-msg-${cmpBox.error ? "error" : "info"}" role="status" style="display: ${cmpBox.error || cmpBox.busy ? "block" : "none"};">${cmpEsc(cmpBox.error || "Saving...")}</div>
+  </div>`;
+}
+
+// اللي اتغير بس، وبيرجّع رسالة لو فيه حاجة غلط
+function cmpEditChanges(c, vals) {
+  const fields = {};
+  Object.keys(vals || {}).forEach(f => {
+    const v = f === "email" ? cmpEmailOf(vals[f]) : vals[f].trim();
+    if (v !== (c[f] || "")) fields[f] = v;
+  });
+  if (!Object.keys(fields).length) return { error: "Nothing was changed" };
+  if (fields.email && !cmpEmailOk(fields.email)) return { error: "Please enter a valid email address" };
+  if (fields.phone && cmpPlainDigits(fields.phone).length < 7) return { error: "Please enter a valid phone number" };
+  return { fields };
+}
 
 // الزراير المتاحة لليوزر ده على الشكوى دي. res (رد detail) بيحدد Escalate: الإيجنت -> الاتنين، عبد الرحمن -> ندى، ندى وفارس -> مفيش
 function cmpOps(c, where, res) {
@@ -1227,10 +1285,11 @@ function cmpActionsHtml(c, where, res) {
 }
 
 function cmpBoxHtml(c) {
+  if (cmpBox.op === "edit") return cmpEditHtml(c);
   const op = CMP_OPS[cmpBox.op];
   const off = cmpBox.busy ? " disabled" : "", closed = c.status === "Closed";
   const hint = cmpBox.op === "escalate" ? `An email goes to ${cmpEscalateTo.join(" and ")} now.`
-    : closed && cmpBox.op === "called" ? "This complaint is closed. Saving opens it again for Abdelrahman and Nada, with a new 48 hours."
+    : closed && cmpBox.op === "called" ? "This complaint is closed. Saving opens it again for Abdelrahman and Nada, until one of them closes it."
     : closed && cmpBox.op === "note" ? "The complaint stays closed. To open it again use Follow up or Reopen." : "";
   return `<div class="cmp-box">
     ${cmpBox.op === "called" ? `<fieldset class="cmp-source"><legend>How did the customer contact us? *</legend>${Object.keys(CMP_SOURCES).map(s =>
@@ -1261,7 +1320,7 @@ function cmpOpenBox(ref, op, where) {
   cmpFiles.note = [];
   if (before && before.where !== where) cmpDraw(before.where);
   cmpDraw(where);
-  const text = cmpEl("cmpActionText");
+  const text = cmpEl(op === "edit" ? "cmpEdit_phone" : "cmpActionText");
   if (text) { text.focus(); text.setSelectionRange(text.value.length, text.value.length); }
 }
 
@@ -1294,7 +1353,7 @@ function cmpRenderDetail(res, message) {
   const body = cmpEl("cmpDetailBody");
   const row = (label, value) => value ? `<div class="cmp-field"><span>${label}</span><b dir="auto">${cmpEsc(value)}</b></div>` : "";
   const steps = cmpSteps(res.history);
-  const latest = steps.find(s => s.name !== "System" && !/^(Submitted|Attached|Auto escalation|Original complaint|Added as old complaint)/.test(s.kind));
+  const latest = steps.find(s => s.name !== "System" && !/^(Submitted|Attached|Edited|Auto escalation|Original complaint|Added as old complaint)/.test(s.kind));
   // إعادة الرسم مابتضيعش مكان النزول ولا "More details" المفتوحة
   const oldScroll = body.dataset.ref === c.ref && body.querySelector(".cmp-d-scroll");
   const top = oldScroll ? oldScroll.scrollTop : 0;
@@ -1306,6 +1365,7 @@ function cmpRenderDetail(res, message) {
   cmpEl("cmpDetailTitle").innerHTML = `<span>${cmpEsc(c.ref)}</span>${cmpChipsHtml(c)}${cmpDueHtml(c)}`;
   body.innerHTML = `<div class="cmp-d-who">
       <div><b>${cmpEsc(c.tower)} / ${cmpEsc(c.unit)}</b><span dir="auto">${cmpEsc(cmpCaller(c))}</span>${c.phone ? `<span>${cmpEsc(c.phone)}</span>` : ""}${c.email ? `<span>${cmpEsc(c.email)}</span>` : ""}</div>
+      ${cmpCanEdit(c) ? `<button type="button" class="cmp-d-edit" data-cmp-box="edit" data-ref="${cmpEsc(c.ref)}" data-where="detail"><i class="fa-solid fa-pen"></i> Edit</button>` : ""}
       <details${more}><summary>More details</summary><div class="cmp-fields">
         ${row("Came from", cmpSourceText(c))}${row("Email received on", c.emailDate ? cmpStamp(c.emailDate + " 00:00:00") : "")}${row("Contract", c.contract)}${row(c.old ? "Original date" : "Submitted", c.old ? cmpStamp(c.createdAt) : `${notesNiceStamp(c.createdAt)} by ${c.createdByName}`)}${row("Added to the tracker", c.old ? `${notesNiceStamp(c.enteredAt)} by ${c.createdByName}` : "")}${row("Assigned to", c.assignedTo.join(", "))}
         ${row("Escalated", c.escalatedAt ? `${notesNiceStamp(c.escalatedAt)} by ${c.escalatedBy}: ${c.escalateReason}` : "")}
@@ -1351,18 +1411,22 @@ async function cmpAct(second) {
     : cmpState.complaints.concat(cmpState.results ? cmpState.results.items : []).find(x => x.ref === ref);
   if (!c) return;
   const token = cmpToken();
+  const edit = op === "edit" ? cmpEditChanges(c, box.vals) : null;
+  if (edit && edit.error) { box.error = edit.error; cmpDraw(where); return; }
   if (!text && CMP_OPS[op].need && !(op === "note" && cmpFiles.note.length)) {
     box.error = CMP_OPS[op].need;
     cmpDraw(where);
     if (cmpEl("cmpActionText")) cmpEl("cmpActionText").focus();
     return;
   }
+  if (op === "reopen" && second && !text) { box.error = CMP_OPS.progress.need; cmpDraw(where); if (cmpEl("cmpActionText")) cmpEl("cmpActionText").focus(); return; }
   if (op === "called" && !box.source) { box.error = "Choose how the customer contacted us"; cmpDraw(where); return; }
   if (op === "called" && !text && c.status === "Closed") { box.error = "Write what the customer said first"; cmpDraw(where); return; }
   const status = { progress: "Under Progress", close: "Closed", reopen: second ? "Under Progress" : "Open" }[op] ||
     (op === "note" && text && cmpState.canManage && c.status === "Under Progress" ? "Under Progress" : ""); // تحديث المسؤول = Follow Up
   const payload = status ? { op: "status", ref, status, from: c.status, text } : { op, ref, text };
   if (op === "called") payload.source = box.source;
+  if (edit) { delete payload.text; payload.fields = edit.fields; }
   // نفس الكلام بعد خطأ شبكة = نفس الرقم، فمابيتسجلش مرتين
   const idKey = JSON.stringify(payload);
   payload.requestId = cmpRequestIds[idKey] = cmpRequestIds[idKey] || cmpNewId();
@@ -1508,6 +1572,7 @@ function cmpReportWorkbook(ExcelJS, complaints) {
     ["Phone", 17, c => c.phone],
     ["Email", 28, c => c.email || ""],
     ["Complaint", 50, c => c.text],
+    ["Given to first", 18, c => (c.owner === "106" ? "Nada" : "Abdelrahman")],
     ["Assigned to", 24, c => c.assignedTo.join(", ")],
     ["Passed 48 hours", 12, c => (c.passed48 ? "Yes" : dayOnly(c, c.closedAt) ? "Not counted" : "No")],
     ["Escalated", 12, c => (escalation(c).at ? "Yes" : "No")],
@@ -1573,7 +1638,9 @@ document.addEventListener("change", ev => {
 });
 
 document.addEventListener("input", ev => {
-  if (ev.target.id !== "cmpActionText" || !cmpBox) return;
-  cmpDrafts[cmpBox.ref + "|" + cmpBox.op] = ev.target.value;
+  const f = ev.target.dataset && ev.target.dataset.cmpEdit;
+  if ((ev.target.id !== "cmpActionText" && !f) || !cmpBox) return;
+  if (f) (cmpBox.vals = cmpBox.vals || {})[f] = ev.target.value;
+  else cmpDrafts[cmpBox.ref + "|" + cmpBox.op] = ev.target.value;
   if (cmpBox.error) { cmpBox.error = ""; cmpEl("cmpActionMsg").style.display = "none"; }
 });

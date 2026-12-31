@@ -5,18 +5,18 @@
 
             <div class="system-title">📣 Complaint Tracker</div>
 
-            <div class="roster-tabs-bar notes-tabs-bar">
+            <div class="roster-tabs-bar notes-tabs-bar cmp-tabs">
                 <button type="button" class="tab-btn active" data-cmp-tab="home" onclick="cmpSwitchTab('home')">
                     <i class="fa-solid fa-magnifying-glass" id="cmpHomeIcon"></i> <span id="cmpHomeLabel">New / Search</span>
                 </button>
                 <button type="button" class="tab-btn" data-cmp-tab="active" onclick="cmpSwitchTab('active')">
-                    <i class="fa-solid fa-folder-open"></i> All open <span class="notes-count" id="cmpCountActive">0</span>
+                    <i class="fa-solid fa-folder-open"></i> <span><span class="cmp-long">All open</span><span class="cmp-short">Open</span></span> <span class="notes-count" id="cmpCountActive">0</span>
                 </button>
                 <button type="button" class="tab-btn cmp-tab-closed" data-cmp-tab="closed" onclick="cmpSwitchTab('closed')">
-                    <i class="fa-solid fa-box-archive"></i> Closed complaints
+                    <i class="fa-solid fa-box-archive"></i> <span>Closed<span class="cmp-long"> complaints</span></span>
                 </button>
                 <button type="button" class="tab-btn cmp-report-btn" id="cmpReportOpen" style="display: none;" onclick="cmpOpenReport()">
-                    <i class="fa-solid fa-file-excel"></i> Pull report
+                    <i class="fa-solid fa-file-excel"></i> <span><span class="cmp-long">Pull report</span><span class="cmp-short">Report</span></span>
                 </button>
             </div>
 
@@ -111,13 +111,18 @@
                         <label for="cmpOldResolution">How was it resolved? *</label>
                         <textarea id="cmpOldResolution" class="combo-input notes-textarea notes-textarea-sm" maxlength="2000" dir="auto"></textarea>
                     </div>
+                    <fieldset class="cmp-source cmp-wide" id="cmpOwnerBox">
+                        <legend>Assign to <small>(choose Nada when Abdelrahman is on leave)</small></legend>
+                        <label><input type="radio" name="cmpOwner" value="107" checked> Abdelrahman</label>
+                        <label><input type="radio" name="cmpOwner" value="106"> Nada</label>
+                    </fieldset>
                     <div class="form-group cmp-wide">
                         <label for="cmpFiles">Attachments <small>(optional, up to 10 MB each)</small></label>
                         <input type="file" id="cmpFiles" multiple style="display: none;" onchange="cmpAddFiles(this, 'new')">
                         <button type="button" class="notes-btn notes-btn-ghost notes-btn-sm" onclick="document.getElementById('cmpFiles').click()"><i class="fa-solid fa-paperclip"></i> Attach files</button>
                         <div id="cmpFilesList" class="notes-chips"></div>
                     </div>
-                    <div class="cmp-wide">
+                    <div class="cmp-wide cmp-form-end">
                         <button type="submit" id="cmpSubmitBtn" class="notes-btn notes-btn-primary"><i class="fa-solid fa-paper-plane"></i> Save complaint</button>
                         <button type="button" class="notes-btn notes-btn-ghost" onclick="cmpCancelForm()">Cancel</button>
                         <div id="cmpFormMsg" class="notes-msg" role="status" style="display: none;"></div>
@@ -130,18 +135,19 @@
 
             <!-- 🔎 خانة واحدة للبحث + القايمة -->
             <div id="cmpListCard">
-                <div class="agent-lookup-card">
+                <div class="agent-lookup-card cmp-start">
                     <form class="cmp-find" onsubmit="cmpSearch(event)">
                         <label for="cmpSearchQ" id="cmpFindTitle">Who is the customer?</label>
-                        <input type="text" id="cmpSearchQ" class="combo-input" placeholder="Phone, email, unit, contract or SPC number" autocomplete="off">
+                        <input type="text" id="cmpSearchQ" class="combo-input" placeholder="Phone, email or unit" autocomplete="off" aria-describedby="cmpSearchHint">
                         <select id="cmpFilterSource" class="combo-input cmp-find-source" aria-label="Came from" onchange="cmpSetSource(this.value)">
                             <option value="">Any source</option>
                             <option value="Call">From a call</option>
                             <option value="Email">From an email</option>
                             <option value="Office">At the office</option>
                         </select>
-                        <button type="submit" class="notes-btn notes-btn-primary"><i class="fa-solid fa-magnifying-glass"></i> Search</button>
+                        <button type="submit" class="notes-btn notes-btn-primary cmp-find-go" aria-label="Search"><i class="fa-solid fa-magnifying-glass"></i> <span class="cmp-long">Search</span></button>
                         <button type="button" class="notes-btn notes-btn-ghost" id="cmpClearBtn" style="display: none;" onclick="cmpClearSearch()">Clear</button>
+                        <small id="cmpSearchHint" class="cmp-find-hint">Name, contract or SPC number work too</small>
                     </form>
                     <div class="cmp-new-row" id="cmpNewRow"></div>
                 </div>
