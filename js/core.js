@@ -517,6 +517,10 @@ function renderSystemHealthBanner(info) {
     bar.style.cssText = "position:fixed;top:0;left:0;right:0;z-index:99999;background:#b91c1c;color:#fff;padding:10px 16px;font-weight:700;text-align:center;box-shadow:0 2px 8px rgba(0,0,0,.3);font-size:14px;";
     document.body.appendChild(bar);
   }
+  if (info.officePcOff) {
+    bar.textContent = "⚠️ The office computer that keeps the attachments is off or offline. Files can't be opened or added until it is back. Everything else works.";
+    return;
+  }
   const mins = info.failing_minutes || 0;
   const pending = info.pending_status_logs || 0;
   bar.textContent = "";
@@ -545,7 +549,10 @@ async function checkSystemHealth() {
     if (!res.ok) return;
     const info = await res.json();
     // خطأ واحد عابر مش بيطلّع الشريط - لازم يكون واقف 5 دقايق على الأقل
-    renderSystemHealthBanner(!info.apps_script_ok && info.failing_minutes >= 5 ? info : null);
+    // 📁 جهاز المكتب: بعد 3 دقايق من غير اتصال (والسيرفر نفسه مش لسه قايم)
+    const pc = info.office_pc_files || {};
+    const pcOff = pc.installed && !pc.online && info.up_seconds > 180 && (pc.last_seen_ago === null || pc.last_seen_ago > 180);
+    renderSystemHealthBanner(!info.apps_script_ok && info.failing_minutes >= 5 ? info : (pcOff ? { officePcOff: true } : null));
   } catch (e) {
     // السيرفر نفسه مش بيرد - مش شغلة الشريط ده
   }

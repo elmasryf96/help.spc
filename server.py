@@ -18,6 +18,8 @@ from fastapi.middleware.gzip import GZipMiddleware
 from pydantic import BaseModel
 from docxtpl import DocxTemplate
 
+import pc_files
+
 app = FastAPI()
 
 # 🗜️ ضغط الردود (اتضاف 26 نوفمبر): المتصفح بيفكها لوحده - بيوفر 80-90% من الباندويث على Render
@@ -40,6 +42,9 @@ app.add_middleware(
     allow_headers=["*"],
     max_age=7200,  # المتصفح يحفظ رد الـ preflight ساعتين بدل ما يسأل قبل كل طلب (توفير باندويث)
 )
+
+
+app.include_router(pc_files.router)  # 📁 المرفقات على جهاز المكتب
 
 
 # ============================================================
@@ -141,7 +146,8 @@ async def health():
             "sheet_secret_ok": _sheet_log_state["secret_ok"],
             "last_status_logged_ago": _seconds_ago(_sheet_log_state["status_ok_at"]),
             "last_calls_logged_ago": _seconds_ago(_sheet_log_state["calls_ok_at"]),
-            "status_logs_waiting": len(_pending_status_logs)}
+            "status_logs_waiting": len(_pending_status_logs),
+            "office_pc_files": pc_files.status()}
 
 
 _sheet_log_state = {"secret_ok": None, "status_ok_at": None, "calls_ok_at": None}
@@ -1825,6 +1831,8 @@ async def system_health():
         "failing_minutes": round((time.time() - fs) / 60) if fs else 0,
         "last_error": _apps_script_health["last_error"],
         "pending_status_logs": len(_pending_status_logs),
+        "office_pc_files": pc_files.status(),
+        "up_seconds": int(time.time() - _SERVER_STARTED_AT),
     }
 
 
