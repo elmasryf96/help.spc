@@ -19,8 +19,8 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse, Response
 
 # بصمة مفتاح الجهاز (SHA-256). المفتاح نفسه على الجهاز بس، والبصمة ماينفعش يترجع منها المفتاح، فوجودها هنا آمن.
-# فاضية = الميزة مقفولة.
-PC_KEY_SHA256 = os.environ.get("PC_FILES_KEY_SHA256", "")
+# لو الجهاز اتغير: شغّل install.ps1 على الجديد وحط البصمة اللي بيطبعها هنا. فاضية = الميزة مقفولة.
+PC_KEY_SHA256 = os.environ.get("PC_FILES_KEY_SHA256", "c1699bd443e95946d3619af70dcdb792ebd8af027e0fa506fe5f1e10435a6e05")
 
 MAX_FILE_BYTES = 10 * 1024 * 1024
 POLL_SECONDS = 25        # الجهاز بيستنى قد كده في كل سؤال
